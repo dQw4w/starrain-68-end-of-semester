@@ -39,10 +39,15 @@ def _download(video_id: str) -> tuple[bytes, str, str]:
             "max_filesize": MAX_UPLOAD_BYTES,
             "socket_timeout": 30,
         }
+        # Either a path (e.g. a Render Secret File: /etc/secrets/cookies.txt)
+        # or the cookies.txt contents themselves. Copied to the temp dir
+        # because yt-dlp writes refreshed cookies back to the file.
         cookies = os.environ.get("YTDLP_COOKIES", "").strip()
         if cookies:
+            if "\n" not in cookies and Path(cookies).is_file():
+                cookies = Path(cookies).read_text()
             cookie_file = Path(tmp) / "cookies.txt"
-            cookie_file.write_text(cookies + "\n")
+            cookie_file.write_text(cookies.strip() + "\n")
             opts["cookiefile"] = str(cookie_file)
         try:
             with yt_dlp.YoutubeDL(opts) as ydl:

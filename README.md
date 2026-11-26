@@ -68,9 +68,21 @@ A song with a YouTube link but no file shows **⬇ 從 YouTube 下載音檔**. T
 server downloads the audio track with yt-dlp and stores it like an upload.
 **⬇ 從 YouTube 補齊音檔** in the library toolbar does the same for every
 such song, one at a time. YouTube sometimes blocks cloud servers ("Sign in
-to confirm you're not a bot"). If that happens on Render, set `YTDLP_COOKIES`
-to the contents of a `cookies.txt` exported from a logged-in browser, or run
-the app locally against the same database and download from there. Use **匯入/匯出** to back up the library as
+to confirm you're not a bot"). If that happens on Render, give it YouTube cookies:
+
+1. Sign in to YouTube in a **private window** with a spare Google account. Only
+   YouTube cookies are needed, and the account is the one at risk.
+2. Export them with `yt-dlp --cookies-from-browser chrome --cookies all.txt
+   --skip-download "https://www.youtube.com/watch?v=bu7nU9Mhpyo"` (or the "Get
+   cookies.txt LOCALLY" extension). Keep only the YouTube/Google lines:
+   `grep -E '^#|youtube\.com|google\.com' all.txt > cookies.txt`. Then delete
+   `all.txt`, which holds every site's cookies. Close the private window so
+   YouTube doesn't rotate the exported cookies.
+3. Render → service → **Environment → Secret Files** → add `cookies.txt` with
+   that content, then add env var `YTDLP_COOKIES=/etc/secrets/cookies.txt`.
+   (Pasting the file's contents directly into `YTDLP_COOKIES` also works.)
+
+Or run the app locally against the same database and download from there. Use **匯入/匯出** to back up the library as
 JSON.
 
 **About ads:** no YouTube embed can promise there won't be ads. The reveal
