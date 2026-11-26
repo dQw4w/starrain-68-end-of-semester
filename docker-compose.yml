@@ -1,0 +1,34 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: eos
+      POSTGRES_PASSWORD: eos
+      POSTGRES_DB: eos
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    ports:
+      - "5434:5432"
+    restart: unless-stopped
+
+  app:
+    image: ${PROJECT_NAME}:${PROJECT_VERSION}
+    ports:
+      - "8002:8000"
+    env_file:
+      - .env
+    environment:
+      # Local default: the compose 'db' service. Override DATABASE_URL in .env
+      # with your Supabase pooler string to run against production data.
+      DATABASE_URL: ${DATABASE_URL_DOCKER:-postgresql://eos:eos@db:5432/eos}
+      # up.sh sets this to http://<LAN IP>:8002 so the QR code works for phones.
+      PUBLIC_URL: ${PUBLIC_URL:-}
+    volumes:
+      # Uploaded song audio when SUPABASE_URL is empty (local-disk fallback).
+      - ./backend/media:/app/media
+    depends_on:
+      - db
+    restart: unless-stopped
+
+volumes:
+  db_data:

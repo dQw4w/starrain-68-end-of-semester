@@ -1,0 +1,26 @@
+# Render Blueprint: New → Blueprint → pick this repo.
+# The game keeps live state (WebSocket connections, the buzz window) in
+# memory, so it MUST run as exactly one instance.
+services:
+  - type: web
+    name: end-of-semester
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: .
+    plan: starter        # free also works, but it sleeps after 15 min idle
+    numInstances: 1
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: ADMIN_PIN
+        sync: false
+      # Optional — song audio is stored in the database unless these are set
+      # (add them in the dashboard to use Supabase Storage instead):
+      #   SUPABASE_URL=https://<ref>.supabase.co, SUPABASE_SERVICE_KEY=…
+      - key: SUPABASE_BUCKET
+        value: eos-songs
+      - key: BUZZ_WINDOW_MS
+        value: "400"
+      - key: BUZZ_OPEN_DELAY_MS
+        value: "1200"

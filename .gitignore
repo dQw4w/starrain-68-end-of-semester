@@ -1,0 +1,11 @@
+.env
+__pycache__/
+*.pyc
+.venv/
+.pdm-python
+node_modules/
+backend/static/
+backend/media/
+dist/
+*.tsbuildinfo
+.DS_Store

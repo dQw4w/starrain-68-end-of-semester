@@ -1,0 +1,66 @@
+import hmac
+import secrets
+from datetime import datetime, timedelta, timezone
+
+from fastapi import Header, HTTPException
+
+from config import ADMIN_PIN, SESSION_TTL_HOURS
+from db import get_pool
+
+
+def verify_admin_pin(pin: str) -> bool:
+    return hmac.compare_digest(pin.encode(), ADMIN_PIN.encode())
+
+
+async def create_session() -> str:
+    token = secrets.token_urlsafe(32)
+    expires_at = datetime.now(timezone.utc) + timedelta(hours=SESSION_TTL_HOURS)
+    await get_pool().execute(
+        "INSERT INTO eos_admin_sessions (token, expires_at) VALUES ($1, $2)", token, expires_at
+    )
+    return token
+
+
+async def delete_session(token: str) -> None:
+    await get_pool().execute("DELETE FROM eos_admin_sessions WHERE token = $1", token)
+
+
+async def is_valid_session(token: str) -> bool:
+    if not token:
+        return False
+    return bool(
+        await get_pool().fetchval(
+            "SELECT 1 FROM eos_admin_sessions WHERE token = $1 AND expires_at > now()", token
+        )
+    )
+
+
+def _bearer(authorization: str) -> str:
+    if not authorization.startswith("Bearer "):
+        return ""
+    return authorization.removeprefix("Bearer ").strip()
+
+
+async def require_admin(authorization: str = Header(default="")) -> str:
+    token = _bearer(authorization)
+    if not await is_valid_session(token):
+        raise HTTPException(status_code=401, detail="請重新登入管理員")
+    return token
+
+
+async def get_player_by_token(token: str) -> dict | None:
+    if not token:
+        return None
+    row = await get_pool().fetchrow(
+        """SELECT p.id, p.name, p.team_id, t.name AS team_name, t.color AS team_color
+           FROM eos_players p JOIN eos_teams t ON t.id = p.team_id WHERE p.token = $1""",
+        token,
+    )
+    return dict(row) if row else None
+
+
+async def require_player(x_player_token: str = Header(default="")) -> dict:
+    player = await get_player_by_token(x_player_token)
+    if player is None:
+        raise HTTPException(status_code=401, detail="找不到玩家，請重新加入")
+    return player

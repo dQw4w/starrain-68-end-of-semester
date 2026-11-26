@@ -1,0 +1,9 @@
+.git
+.env
+.venv
+**/__pycache__
+**/node_modules
+backend/static
+backend/media
+frontend/dist
+.DS_Store

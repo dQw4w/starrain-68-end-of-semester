@@ -1,0 +1,206 @@
+# 期末遊戲大會 (End of Semester Games)
+
+A platform for live party games, played in a room with a projector, a host
+laptop, and everyone's phones. Teams, players and **one shared scoreboard**
+live at the platform level. Each game is a pluggable module. The first game
+is **你唱我猜**, described in [outline.txt](outline.txt).
+
+| Page | Who | What |
+|---|---|---|
+| `/display` | projector | live scores, current question, buzz winner, answer reveal + MV, join QR code, podium |
+| `/play` | every player's phone | join with a name + team, then the active game's controls (the 搶答 buzzer) |
+| `/admin` | host (PIN) | teams/players, switch game on screen, manual score adjust, each game's console |
+
+## Stack
+
+Built like `starrain-68-metro-rush`: one Docker image. Vite builds the
+frontend into `backend/static`, and FastAPI serves both the API and the SPA.
+
+- **Backend**: FastAPI + `asyncpg` (raw SQL, real transactions) and one
+  WebSocket endpoint that pushes full state snapshots.
+- **Frontend**: React + Vite + TypeScript + Tailwind.
+- **Database**: Postgres. Locally a compose container; in production a
+  Supabase project (used as plain Postgres).
+- **File storage** (uploaded song audio): by default a table in the same
+  database (`eos_media`), so a deploy needs only `DATABASE_URL`. Optionally
+  Supabase Storage (set `SUPABASE_URL` + `SUPABASE_SERVICE_KEY`), with a
+  private bucket and signed URLs. Supabase's free plan gives the database
+  500 MB, shared with anything else in the project, and a song is about 4 MB.
+  For a big library, use Storage.
+
+## 你唱我猜 — how a round works
+
+1. The host picks a song in **/admin → 你唱我猜 → 控制台**: from the list,
+   or 🎲 at random filtered by language, difficulty or "not played yet". The
+   singing team rotates automatically (it can be overridden, and a specific
+   singer can optionally be chosen).
+2. **▶ 開始播放並開放搶答** starts the audio on the host laptop. The stage
+   headphones are plugged into that laptop. Buzzing opens on every phone at
+   the same moment.
+3. The first valid buzz pauses the headphones, if 自動暫停 is on. The
+   projector shows who buzzed and their team. The host presses **✔ 答對** or
+   **✘ 答錯**.
+4. A wrong answer locks that team out of the question until every team has
+   been wrong once; then everyone can buzz again. Once every team has been
+   wrong `max_wrong_cycles` times (default 2), the answer is revealed
+   automatically.
+5. Reveal: the projector shows the title and artist and plays the YouTube MV,
+   or the cover art plus the uploaded audio.
+6. Scoring: a flat number of points, or points per difficulty (1–5★). If the
+   singer's own team guesses right, it also gets the 演唱加分 bonus. Every
+   number is set in **規則設定**.
+
+Things you can fix mid-game: **↶ 撤銷判定** undoes the last 答對/答錯 for the
+current question, including its points. **刪除本題** removes the question so
+the song counts as unplayed again. **公布答案（跳過）** skips the question.
+**總覽 → 手動調整** adds or removes points by hand.
+
+### Song library
+
+Each entry holds: title, artist, language, difficulty, YouTube link plus
+start time, uploaded audio file plus start time (to skip the intro), an
+optional cover image URL, and notes. The editor has preview buttons and
+**⏱ 設為目前位置**, which sets a start point while you listen. Without an
+uploaded file, the headphones play the YouTube audio instead (an ad may play
+— upload files to avoid that). Use **匯入/匯出** to back up the library as
+JSON.
+
+**About ads:** no YouTube embed can promise there won't be ads. The reveal
+uses `youtube-nocookie.com`. To guarantee no ads on the projector, set
+規則設定 → 公布答案時播放 → **封面＋音檔**.
+
+### 搶答公平性 (fair buzzing)
+
+A buzz is won by **when the player tapped**, not by when the tap reached the
+server. A player on slow mobile data doesn't lose a race they actually won.
+
+- Every phone keeps estimating its offset to the server clock with
+  NTP-style ping/pong over the WebSocket. It uses the lowest-RTT sample.
+- Buzzing opens at a server time scheduled ~1.2s ahead (`BUZZ_OPEN_DELAY_MS`).
+  Every phone unlocks at that same real moment, no matter when the message
+  reached it.
+- The tap time comes from the `pointerdown` event's own timestamp, converted
+  to server time. Neither the network nor render lag can change it.
+- After the first buzz arrives, the server waits `BUZZ_WINDOW_MS` (400ms) for
+  slower connections, then awards the earliest tap. The projector shows the
+  runners-up with their delay, e.g. "+0.031s".
+- A reported tap time is clamped to `[arrival − BUZZ_MAX_SKEW_MS, arrival]`.
+  A wrong or forged clock can gain at most that much, and can never claim a
+  time after the server received the buzz.
+
+`scripts/e2e_sing_guess.py` checks this: a buzz that arrives 150ms later but
+was tapped 30ms earlier wins.
+
+## Local development
+
+```bash
+cp .env.example .env            # defaults match docker-compose's db service
+docker compose up -d db         # Postgres on localhost:5434
+
+python3 -m venv .venv && .venv/bin/pip install -r backend/requirements.txt
+cd backend && ../.venv/bin/uvicorn main:app --reload    # http://localhost:8000
+
+cd frontend && npm install && npm run dev   # http://localhost:5173 (proxies /api, /ws, /media)
+```
+
+The schema is created automatically on boot (idempotent `schema.sql` files).
+Log in at `/admin` with `ADMIN_PIN` (default `0000` — **change it**). Then:
+create teams → add songs → open `/display` on the projector (click once to
+enable sound) → players scan the QR code.
+
+**Running on a laptop for a real event (no Render):** open `/display` and
+`/admin` on that laptop as **`http://localhost:…`**. YouTube refuses to embed
+on IP-address origins (`0.0.0.0`, `127.0.0.1`, `192.168.x.x`) and shows "This
+video is unavailable", so the app redirects loopback addresses to
+`localhost`. Phones can't open `localhost`, though, so the QR code uses the
+**join URL** instead: `up.sh` sets it to `http://<LAN IP>:8002` automatically,
+and you can override it in **總覽 → 玩家加入網址** (or `PUBLIC_URL` in `.env`).
+On Render none of this matters: the https domain works for both.
+
+Uploaded audio goes into the database (`eos_media`) unless Supabase Storage is
+configured. `MEDIA_STORAGE=disk` stores it in `backend/media/` instead. That's
+fine locally, but Render wipes it on every deploy.
+
+To test the whole flow (**this wipes the target server's teams, players and
+scores**):
+
+```bash
+BASE_URL=http://localhost:8000 .venv/bin/python scripts/e2e_sing_guess.py
+```
+
+Docker, the same image as production:
+
+```bash
+./build.sh      # frontend + backend → one image
+./up.sh         # http://localhost:8002 (compose app + db)
+```
+
+## Deploying to Render
+
+1. **Supabase**: create a project.
+   - **Database URL**: Project Settings → Database → Connection string →
+     **Session pooler** or **Transaction pooler**. The host contains
+     `pooler.supabase.com`. Don't use the "Direct connection" string: it's
+     IPv6-only and Render can't reach it.
+   - **Storage key** (optional): without one, audio is stored in the database.
+     To use Supabase Storage, set `SUPABASE_URL` (`https://<ref>.supabase.co`)
+     and `SUPABASE_SERVICE_KEY` (Project Settings → API keys → `service_role`
+     or `sb_secret_…`). The `eos-songs` bucket is created on first boot.
+   - **Sharing a Supabase project with another app** (e.g. metro-rush) is
+     fine. Every table, index and the storage bucket here is prefixed
+     `eos_` / `eos-`. On boot the app turns on row-level security for its own
+     tables, so Supabase's auto-generated REST API can't read them. The app
+     itself connects as the table owner and isn't affected.
+2. **Render**: New → **Blueprint** → select this repo. `render.yaml` defines
+   one Docker web service. Fill in `DATABASE_URL` (use the **Transaction
+   pooler**, port 6543) and `ADMIN_PIN`. Add `SUPABASE_URL` and
+   `SUPABASE_SERVICE_KEY` under Environment only if you want Storage.
+3. Keep it at **one instance**. The WebSocket hub and the buzz window live in
+   memory. The `free` plan works but sleeps after 15 minutes idle, so open
+   the site a few minutes before the event starts, or use `starter`.
+
+## Adding another game
+
+Players, teams, the scoreboard, the WebSocket, clock sync and the fair buzzer
+are all shared. A new game needs only:
+
+**Backend** — `backend/games/<key>/`
+- A `GameModule` subclass (see `games/base.py`) implementing
+  `public_state()` (what the projector and phones see; must not leak
+  answers), `admin_state()`, optionally `handle_ws()` for phone messages and
+  `reset()`.
+- Optional `schema.sql` (prefix its tables `eos_<game>_`, e.g. `eos_sg_` for
+  sing_guess, so they can't collide with other apps in a shared database) and an
+  `admin_router`, mounted at `/api/admin/games/<key>`.
+- Award points **only** through `core.scores.award(team_id, key, points, ...)`.
+  That's what puts them on the shared scoreboard, with a per-game breakdown.
+- Call `core.state.broadcast()` after changing anything.
+- Register the instance in `games/__init__.py`.
+- A buzz-based game can reuse `core/buzzer.py` (`normalize_buzz_ts`,
+  `BuzzCollector`) and the frontend `BuzzButton`.
+
+**Frontend** — `frontend/src/games/<key>/`
+- `DisplayView`, `PlayerView` and `AdminPanel` components (props in
+  `games/types.ts`).
+- Register them in `games/registry.tsx` under the same key.
+
+The host switches what the projector and phones show from **總覽** (大廳 /
+any game / 🏆 頒獎台).
+
+## Project layout
+
+```
+backend/
+  main.py, config.py, db.py, auth.py, migrate.py, storage.py (db / Supabase / disk), schema.sql
+  core/        hub.py (WebSocket hub) · state.py (snapshots + broadcast)
+               scores.py (shared scoreboard) · buzzer.py (fair buzz) · clock.py
+  routers/     public.py (state, join) · admin.py (teams, players, scores, resets) · realtime.py (/ws) · media.py (/media)
+  games/       base.py · __init__.py (registry) · sing_guess/ (schema, engine, router)
+frontend/src/
+  pages/       DisplayPage · PlayerPage · AdminPage
+  admin/       Overview (screen switch, scoreboard, adjustments) · TeamsPlayers
+  lib/         live.ts (socket + snapshots) · clock.ts (clock sync) · sfx.ts · youtube.ts
+  components/  BuzzButton · Scoreboard · Podium · YouTubePlayer · JoinQR …
+  games/       registry.tsx · types.ts · singGuess/
+scripts/e2e_sing_guess.py
+```
