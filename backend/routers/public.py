@@ -5,7 +5,7 @@ import asyncpg
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from auth import require_player
+from auth import players_changed, require_player
 from core.hub import hub
 from core.state import broadcast, public_state
 from db import get_pool
@@ -57,6 +57,7 @@ async def me(player: dict = Depends(require_player)):
 @router.delete("/players/me")
 async def leave(player: dict = Depends(require_player)):
     await get_pool().execute("DELETE FROM eos_players WHERE id = $1", player["id"])
+    players_changed()
     await hub.kick_player(player["id"])
     await broadcast()
     return {"ok": True}

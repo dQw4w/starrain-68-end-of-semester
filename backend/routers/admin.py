@@ -6,10 +6,10 @@ import asyncpg
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from auth import create_session, delete_session, require_admin, verify_admin_pin
+from auth import create_session, delete_session, players_changed, require_admin, verify_admin_pin
 from core import scores
 from core.hub import hub
-from core.state import SPECIAL_SCREENS, admin_state, broadcast, set_active_game
+from core.state import SPECIAL_SCREENS, admin_state, broadcast, invalidate_event, set_active_game
 from db import get_pool
 from games import GAMES
 
@@ -59,6 +59,7 @@ async def update_event(body: EventIn):
         if url and not re.match(r"^https?://", url):
             url = "http://" + url
         await get_pool().execute("UPDATE eos_event_state SET join_url = $1 WHERE id = 1", url)
+    invalidate_event()
     if body.set_active_game:
         if body.active_game is not None and body.active_game not in GAMES and body.active_game not in SPECIAL_SCREENS:
             raise HTTPException(404, "沒有這個遊戲")
@@ -109,6 +110,7 @@ async def delete_team(team_id: int):
     pool = get_pool()
     player_ids = [r["id"] for r in await pool.fetch("SELECT id FROM eos_players WHERE team_id = $1", team_id)]
     await pool.execute("DELETE FROM eos_teams WHERE id = $1", team_id)
+    players_changed()
     for pid in player_ids:
         await hub.kick_player(pid)
     await broadcast()
@@ -127,8 +129,10 @@ async def update_player(player_id: int, body: PlayerUpdateIn):
     try:
         if body.name is not None:
             await pool.execute("UPDATE eos_players SET name = $2 WHERE id = $1", player_id, " ".join(body.name.split()))
+            players_changed()
         if body.team_id is not None:
             await pool.execute("UPDATE eos_players SET team_id = $2 WHERE id = $1", player_id, body.team_id)
+            players_changed()
     except asyncpg.UniqueViolationError:
         raise HTTPException(409, "名字重複")
     except asyncpg.ForeignKeyViolationError:
@@ -141,6 +145,7 @@ async def update_player(player_id: int, body: PlayerUpdateIn):
 @router.delete("/players/{player_id}", dependencies=[Depends(require_admin)])
 async def delete_player(player_id: int):
     await get_pool().execute("DELETE FROM eos_players WHERE id = $1", player_id)
+    players_changed()
     await hub.kick_player(player_id)
     await broadcast()
     return {"ok": True}
@@ -211,6 +216,8 @@ async def reset(body: ResetIn):
         kicked: list[int] = []
         if body.clear_players:
             kicked = [r["id"] for r in await conn.fetch("DELETE FROM eos_players RETURNING id")]
+    if kicked:
+        players_changed()  # after commit, so a re-read can't see the old rows
     for pid in kicked:
         await hub.kick_player(pid)
     await broadcast()

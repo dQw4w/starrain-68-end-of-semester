@@ -48,6 +48,16 @@ async def require_admin(authorization: str = Header(default="")) -> str:
     return token
 
 
+# Bumped whenever any player/team row changes, so open WebSockets know their
+# cached player info is stale (instead of re-reading it on every message).
+players_version = 0
+
+
+def players_changed() -> None:
+    global players_version
+    players_version += 1
+
+
 async def get_player_by_token(token: str) -> dict | None:
     if not token:
         return None

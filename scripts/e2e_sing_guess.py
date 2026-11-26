@@ -44,9 +44,15 @@ class Player:
         except Exception:
             pass
 
-    async def buzz(self, round_id, ts):
+    async def send_buzz(self, round_id, ts):
         await self.ws.send(json.dumps({"type": "game", "game": "sing_guess", "action": "buzz", "round_id": round_id, "ts": ts}))
-        return await asyncio.wait_for(self.acks.get(), 3)
+
+    async def next_ack(self):
+        return await asyncio.wait_for(self.acks.get(), 5)
+
+    async def buzz(self, round_id, ts):
+        await self.send_buzz(round_id, ts)
+        return await self.next_ack()
 
 
 async def main():
@@ -110,12 +116,14 @@ async def main():
     await asyncio.sleep((opens - now_ms()) / 1000 + 0.05)
 
     # FAIRNESS: Bob's buzz ARRIVES first but Alice TAPPED earlier (slow network) -> Alice wins.
+    # Sent independently, like real phones (neither waits for the other's ack).
     t_alice = now_ms() - 30
-    ack_b = await b1.buzz(rid, now_ms())
+    await b1.send_buzz(rid, now_ms())
     await asyncio.sleep(0.15)  # Alice's packet is 150ms late
-    ack_a = await a1.buzz(rid, t_alice)
+    await a1.send_buzz(rid, t_alice)
+    ack_b, ack_a = await b1.next_ack(), await a1.next_ack()
     assert ack_a["accepted"] and ack_b["accepted"], (ack_a, ack_b)
-    await asyncio.sleep(0.6)
+    await asyncio.sleep(1.0)
     st = (await c.get("/api/state")).json()["game"]["round"]
     assert st["status"] == "judging" and st["buzz"]["player_name"] == "Alice", st
     assert [b["player_name"] for b in st["buzz_list"]] == ["Alice", "Bob"], st["buzz_list"]

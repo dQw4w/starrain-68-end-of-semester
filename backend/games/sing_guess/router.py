@@ -239,6 +239,7 @@ async def put_config(body: ConfigIn):
         body.scoring_mode, body.flat_points, dp, body.singer_bonus,
         body.max_wrong_cycles, body.reveal_media, body.auto_pause_on_buzz,
     )
+    game.invalidate_config()
     await broadcast()
     return {"ok": True}
 

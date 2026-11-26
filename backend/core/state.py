@@ -4,6 +4,8 @@ public state  -> displays and player phones
 admin state   -> admin pages (public state + players + every game's admin view)
 """
 import asyncio
+import copy
+from typing import Callable
 
 from loguru import logger
 
@@ -17,15 +19,29 @@ from db import get_pool
 SPECIAL_SCREENS = {"__podium"}
 
 
+# The event row changes only through this app (single instance), so keep it in
+# memory instead of re-reading it on every snapshot.
+_event: dict | None = None
+
+
 async def get_event() -> dict:
-    row = await get_pool().fetchrow("SELECT event_title, active_game, join_url FROM eos_event_state WHERE id = 1")
-    return dict(row)
+    global _event
+    if _event is None:
+        row = await get_pool().fetchrow("SELECT event_title, active_game, join_url FROM eos_event_state WHERE id = 1")
+        _event = dict(row)
+    return dict(_event)
+
+
+def invalidate_event() -> None:
+    global _event
+    _event = None
 
 
 async def set_active_game(key: str | None) -> None:
     await get_pool().execute(
         "UPDATE eos_event_state SET active_game = $1, updated_at = now() WHERE id = 1", key
     )
+    invalidate_event()
 
 
 async def public_state() -> dict:
@@ -33,20 +49,27 @@ async def public_state() -> dict:
 
     event = await get_event()
     active = event["active_game"] if event["active_game"] in GAMES or event["active_game"] in SPECIAL_SCREENS else None
-    game_state = None
-    if active in GAMES:
+
+    async def game_state():
+        if active not in GAMES:
+            return None
         try:
-            game_state = await GAMES[active].public_state()
+            return await GAMES[active].public_state()
         except Exception:
             logger.exception("public_state failed for {}", active)
+            return None
+
+    # Independent queries run concurrently (each on its own pool connection):
+    # with a remote database, latency adds up per sequential round trip.
+    teams, game = await asyncio.gather(team_scores(), game_state())
     return {
         "event_title": event["event_title"],
         "join_url": event["join_url"] or config.PUBLIC_URL,
         "join_url_custom": event["join_url"],
         "active_game": active,
         "games": [{"key": g.key, "title": g.title} for g in GAMES.values()],
-        "teams": await team_scores(),
-        "game": game_state,
+        "teams": teams,
+        "game": game,
         "server_ms": now_ms(),
     }
 
@@ -54,18 +77,22 @@ async def public_state() -> dict:
 async def admin_state(public: dict | None = None) -> dict:
     from games import GAMES
 
-    public = public or await public_state()
-    online = hub.online_player_ids()
-    players = await get_pool().fetch(
-        "SELECT id, name, team_id, created_at FROM eos_players ORDER BY team_id, lower(name)"
-    )
-    games_admin = {}
-    for g in GAMES.values():
+    async def game_admin(g):
         try:
-            games_admin[g.key] = await g.admin_state()
+            return await g.admin_state()
         except Exception:
             logger.exception("admin_state failed for {}", g.key)
-            games_admin[g.key] = None
+            return None
+
+    games = list(GAMES.values())
+    public_coro = public_state() if public is None else asyncio.sleep(0, public)
+    public, players, *admins = await asyncio.gather(
+        public_coro,
+        get_pool().fetch("SELECT id, name, team_id, created_at FROM eos_players ORDER BY team_id, lower(name)"),
+        *[game_admin(g) for g in games],
+    )
+    online = hub.online_player_ids()
+    games_admin = {g.key: a for g, a in zip(games, admins)}
     return {
         **public,
         "players": [{**dict(p), "online": p["id"] in online} for p in players],
@@ -75,27 +102,72 @@ async def admin_state(public: dict | None = None) -> dict:
 
 _broadcast_lock = asyncio.Lock()
 _dirty = False
+# Last public snapshot sent, and a counter bumped by push_patch(): a snapshot
+# whose build started before a patch is stale and must not be sent after it.
+_last_public: dict | None = None
+_generation = 0
 
 
-async def broadcast() -> None:
+async def send_patch(patch: Callable[[dict], bool | None]) -> None:
+    """Fast path for time-critical moments (e.g. "who buzzed"): apply `patch`
+    to a copy of the last public snapshot and send it right away — no database
+    round trips. `patch` returns False to skip. Follow up with
+    broadcast(invalidate=True) once the change is committed."""
+    global _last_public, _generation
+    if _last_public is None:
+        return
+    pub = copy.deepcopy(_last_public)
+    if patch(pub) is False:
+        return
+    pub["server_ms"] = now_ms()
+    _generation += 1
+    _last_public = pub
+    await hub.to_public({"type": "state", "state": pub})
+
+
+_tasks: set[asyncio.Task] = set()
+
+
+def send_patch_soon(patch: Callable[[dict], bool | None]) -> None:
+    """send_patch() without waiting for the sockets (callers hold game locks)."""
+    t = asyncio.get_running_loop().create_task(send_patch(patch))
+    _tasks.add(t)
+    t.add_done_callback(_tasks.discard)
+
+
+async def broadcast(invalidate: bool = False) -> None:
     """Push fresh snapshots to everyone. Calls that arrive while one is in
     flight coalesce into a single follow-up broadcast, and snapshots are
-    never sent out of order."""
-    global _dirty
+    never sent out of order. invalidate=True: anything being built right now
+    may predate the caller's change (and a patch already sent), so drop it."""
+    global _dirty, _last_public, _generation
     _dirty = True
+    if invalidate:
+        _generation += 1
     if _broadcast_lock.locked():
         return
     async with _broadcast_lock:
         while _dirty:
             _dirty = False
             try:
+                gen = _generation
                 pub = await public_state()
-                adm = await admin_state(pub)
+                if gen != _generation:  # built from data older than a patch/change: rebuild
+                    _dirty = True
+                    continue
+                # Phones + projector first; the (bigger) admin snapshot is
+                # built while theirs is on the wire.
+                adm_task = asyncio.create_task(admin_state(pub))
+                _last_public = pub
                 await hub.to_public({"type": "state", "state": pub})
-                await hub.to_admins({"type": "admin_state", "state": adm})
+                await hub.to_admins({"type": "admin_state", "state": await adm_task})
             except Exception:
                 logger.exception("broadcast failed")
 
 
-def broadcast_soon() -> None:
+def broadcast_soon(invalidate: bool = False) -> None:
+    """broadcast() in the background (the caller doesn't wait for the rebuild)."""
+    global _generation
+    if invalidate:  # synchronously: builds already in flight are stale now
+        _generation += 1
     asyncio.get_running_loop().create_task(broadcast())

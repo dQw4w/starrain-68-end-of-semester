@@ -16,6 +16,7 @@ import json
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from loguru import logger
 
+import auth
 from auth import get_player_by_token, is_valid_session
 from core.clock import now_ms
 from core.hub import hub
@@ -38,6 +39,7 @@ async def websocket_endpoint(ws: WebSocket, role: str = "display", token: str = 
         if player is None:
             await ws.close(code=4401)
             return
+        player_version = auth.players_version
     else:
         role = "display"
 
@@ -64,8 +66,9 @@ async def websocket_endpoint(ws: WebSocket, role: str = "display", token: str = 
                 game = GAMES.get(msg.get("game"))
                 if game is None:
                     continue
-                if player is not None:
-                    # Re-read: the admin may have moved/removed this player.
+                if player is not None and player_version != auth.players_version:
+                    # The admin moved/renamed/removed someone: re-read.
+                    player_version = auth.players_version
                     player = await get_player_by_token(token)
                     if player is None:
                         await hub.send(ws, {"type": "kicked"})

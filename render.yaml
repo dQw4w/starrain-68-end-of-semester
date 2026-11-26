@@ -5,6 +5,11 @@ services:
   - type: web
     name: end-of-semester
     runtime: docker
+    # Closest Render region to the players (Taiwan) and to the Supabase
+    # database (Tokyo, ap-northeast-1). Every query and every WebSocket
+    # message pays this distance, so don't leave it on the default (Oregon).
+    # The region can't be changed after a service is created.
+    region: singapore
     dockerfilePath: ./backend/Dockerfile
     dockerContext: .
     plan: starter        # free also works, but it sleeps after 15 min idle

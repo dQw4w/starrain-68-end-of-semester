@@ -27,7 +27,7 @@ from config import BUZZ_OPEN_DELAY_MS, BUZZ_WINDOW_MS
 from core import scores
 from core.buzzer import Buzz, BuzzCollector, normalize_buzz_ts
 from core.clock import now_ms
-from core.state import broadcast, set_active_game
+from core.state import broadcast, broadcast_soon, send_patch_soon, set_active_game
 from db import get_pool
 from games.base import GameModule
 from storage import storage
@@ -91,33 +91,53 @@ class SingGuessGame(GameModule):
         self.buzz_list: list[dict] = []
         self.buzz_round_id: int | None = None
         self.winner_ts: int | None = None
+        # Rules only change through PUT /config (single instance): cache them.
+        self._config: dict | None = None
 
     # ------------------------------------------------------------------ reads
     async def config(self, conn=None) -> dict:
-        db = conn or get_pool()
-        return dict(await db.fetchrow("SELECT * FROM eos_sg_config WHERE id = 1"))
+        if self._config is None:
+            db = conn or get_pool()
+            self._config = dict(await db.fetchrow("SELECT * FROM eos_sg_config WHERE id = 1"))
+        return dict(self._config)
+
+    def invalidate_config(self) -> None:
+        self._config = None
 
     async def current_round(self, conn=None) -> asyncpg.Record | None:
         db = conn or get_pool()
         return await db.fetchrow("SELECT * FROM eos_sg_rounds ORDER BY id DESC LIMIT 1")
 
-    async def _lock_info(self, db, round_id: int, max_cycles: int):
-        team_ids = [r["id"] for r in await db.fetch("SELECT id FROM eos_teams ORDER BY sort_order, id")]
+    @staticmethod
+    async def _team_ids(db) -> list[int]:
+        return [r["id"] for r in await db.fetch("SELECT id FROM eos_teams ORDER BY sort_order, id")]
+
+    @staticmethod
+    async def _wrong_counts(db, round_id: int) -> dict[int, int]:
         rows = await db.fetch(
             "SELECT team_id, count(*)::int AS n FROM eos_sg_attempts WHERE round_id = $1 AND NOT correct GROUP BY team_id",
             round_id,
         )
-        wrong = {r["team_id"]: r["n"] for r in rows}
+        return {r["team_id"]: r["n"] for r in rows}
+
+    async def _lock_info(self, db, round_id: int, max_cycles: int):
+        if isinstance(db, asyncpg.Pool):
+            team_ids, wrong = await asyncio.gather(self._team_ids(db), self._wrong_counts(db, round_id))
+        else:  # one connection (inside a transaction) can't run queries concurrently
+            team_ids = await self._team_ids(db)
+            wrong = await self._wrong_counts(db, round_id)
         locked, exhausted = compute_lockout(team_ids, wrong, max_cycles)
         return wrong, locked, exhausted
 
     async def _next_singer_team(self, db) -> int | None:
-        team_ids = [r["id"] for r in await db.fetch("SELECT id FROM eos_teams ORDER BY sort_order, id")]
+        last_q = "SELECT singer_team_id FROM eos_sg_rounds WHERE singer_team_id IS NOT NULL ORDER BY id DESC LIMIT 1"
+        if isinstance(db, asyncpg.Pool):
+            team_ids, last = await asyncio.gather(self._team_ids(db), db.fetchval(last_q))
+        else:
+            team_ids = await self._team_ids(db)
+            last = await db.fetchval(last_q)
         if not team_ids:
             return None
-        last = await db.fetchval(
-            "SELECT singer_team_id FROM eos_sg_rounds WHERE singer_team_id IS NOT NULL ORDER BY id DESC LIMIT 1"
-        )
         if last not in team_ids:
             return team_ids[0]
         return team_ids[(team_ids.index(last) + 1) % len(team_ids)]
@@ -151,19 +171,33 @@ class SingGuessGame(GameModule):
     # ------------------------------------------------------------ snapshots
     async def public_state(self) -> dict:
         pool = get_pool()
-        cfg = await self.config()
-        r = await self.current_round()
-        round_count = await pool.fetchval("SELECT count(*) FROM eos_sg_rounds")
-        if r is None:
-            return {"round": None, "round_count": round_count}
-        song = await pool.fetchrow("SELECT * FROM eos_sg_songs WHERE id = $1", r["song_id"]) if r["song_id"] else None
-        wrong, locked, _ = await self._lock_info(pool, r["id"], cfg["max_wrong_cycles"])
-        attempts = await pool.fetch(
-            "SELECT team_id, player_name, correct FROM eos_sg_attempts WHERE round_id = $1 ORDER BY id", r["id"]
+
+        async def none():
+            return None
+
+        cfg, r, team_ids = await asyncio.gather(
+            self.config(),
+            pool.fetchrow(
+                "SELECT r.*, (SELECT count(*) FROM eos_sg_rounds) AS round_count FROM eos_sg_rounds r ORDER BY r.id DESC LIMIT 1"
+            ),
+            self._team_ids(pool),
         )
-        singer_name = None
-        if r["singer_player_id"]:
-            singer_name = await pool.fetchval("SELECT name FROM eos_players WHERE id = $1", r["singer_player_id"])
+        if r is None:
+            return {"round": None, "round_count": 0}
+        round_count = r["round_count"]
+        song, attempts, singer_name = await asyncio.gather(
+            pool.fetchrow("SELECT * FROM eos_sg_songs WHERE id = $1", r["song_id"]) if r["song_id"] else none(),
+            pool.fetch(
+                "SELECT team_id, player_name, correct FROM eos_sg_attempts WHERE round_id = $1 ORDER BY id", r["id"]
+            ),
+            pool.fetchval("SELECT name FROM eos_players WHERE id = $1", r["singer_player_id"])
+            if r["singer_player_id"] else none(),
+        )
+        wrong: dict[int, int] = {}
+        for a in attempts:
+            if not a["correct"]:
+                wrong[a["team_id"]] = wrong.get(a["team_id"], 0) + 1
+        locked, _ = compute_lockout(team_ids, wrong, cfg["max_wrong_cycles"])
         status = r["status"]
         rnd = {
             "id": r["id"],
@@ -206,27 +240,35 @@ class SingGuessGame(GameModule):
 
     async def admin_state(self) -> dict:
         pool = get_pool()
-        cfg = await self.config()
-        r = await self.current_round()
-        current_song = None
-        if r is not None and r["song_id"]:
-            current_song = await self.song_payload(
-                await pool.fetchrow("SELECT * FROM eos_sg_songs WHERE id = $1", r["song_id"])
-            )
-        history = await pool.fetch(
-            """SELECT r.id, r.number, r.status, r.reveal_reason, r.winner_team_id, r.winner_player_name,
-                      r.points_awarded, r.bonus_awarded, r.singer_team_id, s.title, s.artist, s.difficulty
-               FROM eos_sg_rounds r LEFT JOIN eos_sg_songs s ON s.id = r.song_id
-               ORDER BY r.id DESC LIMIT 100"""
+
+        async def current():
+            r = await self.current_round()
+            song = None
+            if r is not None and r["song_id"]:
+                song = await self.song_payload(await pool.fetchrow("SELECT * FROM eos_sg_songs WHERE id = $1", r["song_id"]))
+            return r, song, await self._can_undo(pool, r)
+
+        # Admin always needs the round ("public"), even while another game is on screen.
+        public, cfg, (r, current_song, can_undo), history, next_singer, song_count = await asyncio.gather(
+            self.public_state(),
+            self.config(),
+            current(),
+            pool.fetch(
+                """SELECT r.id, r.number, r.status, r.reveal_reason, r.winner_team_id, r.winner_player_name,
+                          r.points_awarded, r.bonus_awarded, r.singer_team_id, s.title, s.artist, s.difficulty
+                   FROM eos_sg_rounds r LEFT JOIN eos_sg_songs s ON s.id = r.song_id
+                   ORDER BY r.id DESC LIMIT 100"""
+            ),
+            self._next_singer_team(pool),
+            pool.fetchval("SELECT count(*) FROM eos_sg_songs"),
         )
         return {
-            # Admin always needs the round, even while another game is on screen.
-            "public": await self.public_state(),
+            "public": public,
             "config": cfg,
             "current_song": current_song,
-            "next_singer_team_id": await self._next_singer_team(pool),
-            "can_undo": await self._can_undo(pool, r),
-            "song_count": await pool.fetchval("SELECT count(*) FROM eos_sg_songs"),
+            "next_singer_team_id": next_singer,
+            "can_undo": can_undo,
+            "song_count": song_count,
             "history": [dict(h) for h in history],
             "buzz_window_ms": BUZZ_WINDOW_MS,
             "open_delay_ms": BUZZ_OPEN_DELAY_MS,
@@ -244,7 +286,12 @@ class SingGuessGame(GameModule):
 
         async with self.lock:
             pool = get_pool()
-            r = await self.current_round()
+            # Everything the checks need, in one concurrent batch: the latest
+            # round, the teams, and the wrong answers of the round being buzzed.
+            cfg, r, team_ids, wrong = await asyncio.gather(
+                self.config(), self.current_round(), self._team_ids(pool),
+                self._wrong_counts(pool, round_id) if isinstance(round_id, int) else asyncio.sleep(0, {}),
+            )
             if r is None or r["id"] != round_id:
                 return ack(False, "closed")
             if r["status"] == "judging":
@@ -257,25 +304,28 @@ class SingGuessGame(GameModule):
             ts = normalize_buzz_ts(msg.get("ts"), arrival_ms, r["opens_at_ms"])
             if ts is None:
                 return ack(False, "early")
-            cfg = await self.config()
-            _, locked, _ = await self._lock_info(pool, r["id"], cfg["max_wrong_cycles"])
+            locked, _ = compute_lockout(team_ids, wrong, cfg["max_wrong_cycles"])
             if player["team_id"] in locked:
                 return ack(False, "locked")
             added, first = self.collector.add(
                 Buzz(player["id"], player["name"], player["team_id"], ts, arrival_ms)
             )
             if first:
-                self.window_task = asyncio.create_task(self._close_window(r["id"]))
+                self.window_task = asyncio.create_task(self._close_window(r["id"], arrival_ms))
             return ack(True, "pending")
 
-    async def _close_window(self, round_id: int) -> None:
+    async def _close_window(self, round_id: int, first_arrival_ms: int) -> None:
         try:
-            await asyncio.sleep(BUZZ_WINDOW_MS / 1000)
+            # The window runs from when the first buzz *arrived*, not from
+            # when its checks finished.
+            await asyncio.sleep(max(0, first_arrival_ms + BUZZ_WINDOW_MS - now_ms()) / 1000)
             async with self.lock:
+                # No need to re-read the round: every status change happens
+                # under self.lock and cancels this task (_clear_buzz), so if
+                # we got here the round is still open.
                 buzzes = self.collector.ranked()
                 self.collector.clear()
-                r = await self.current_round()
-                if r is None or r["id"] != round_id or r["status"] != "open" or not buzzes:
+                if not buzzes:
                     return
                 w = buzzes[0]
                 self.buzz_list = [
@@ -285,16 +335,30 @@ class SingGuessGame(GameModule):
                 ]
                 self.buzz_round_id = round_id
                 self.winner_ts = w.ts_ms
+                buzz = {"player_id": w.player_id, "player_name": w.player_name, "team_id": w.team_id}
+                buzz_list = list(self.buzz_list)
+
+                def show_winner(pub: dict) -> bool:
+                    rnd = (pub.get("game") or {}).get("round") if pub.get("active_game") == KEY else None
+                    if not rnd or rnd["id"] != round_id or rnd["status"] != "open":
+                        return False
+                    rnd.update(status="judging", buzz=buzz, buzz_list=buzz_list)
+                    return True
+
+                # Who buzzed goes out instantly; the database write and the
+                # full rebuild follow.
+                send_patch_soon(show_winner)
                 await get_pool().execute(
                     """UPDATE eos_sg_rounds SET status = 'judging', buzz_player_id = $2,
-                       buzz_player_name = $3, buzz_team_id = $4 WHERE id = $1""",
+                       buzz_player_name = $3, buzz_team_id = $4 WHERE id = $1 AND status = 'open'""",
                     round_id, w.player_id, w.player_name, w.team_id,
                 )
-            await broadcast()
+            await broadcast(invalidate=True)
         except asyncio.CancelledError:
             pass
         except Exception:
             logger.exception("closing buzz window failed")
+            await broadcast(invalidate=True)
 
     def _clear_buzz(self) -> None:
         if self.window_task and not self.window_task.done():
@@ -355,7 +419,19 @@ class SingGuessGame(GameModule):
                     "UPDATE eos_sg_rounds SET status = 'open', opens_at_ms = $2 WHERE id = $1", r["id"], opens_at
                 )
             self._clear_buzz()
-        await broadcast()
+            round_id = r["id"]
+
+            def opened(pub: dict) -> bool:
+                rnd = (pub.get("game") or {}).get("round") if pub.get("active_game") == KEY else None
+                if not rnd or rnd["id"] != round_id or rnd["status"] != "ready":
+                    return False
+                rnd.update(status="open", opens_at_ms=opens_at)
+                return True
+
+            # Phones must learn opens_at well before it passes: send now,
+            # don't wait for the full rebuild.
+            send_patch_soon(opened)
+        broadcast_soon(invalidate=True)
         return opens_at
 
     async def judge(self, correct: bool) -> dict:
@@ -390,7 +466,7 @@ class SingGuessGame(GameModule):
                     )
                     result.update(points=base, bonus=bonus, revealed=True)
                 else:
-                    _, _, exhausted = await self._lock_info(conn, r["id"], cfg["max_wrong_cycles"])
+                    wrong, locked, exhausted = await self._lock_info(conn, r["id"], cfg["max_wrong_cycles"])
                     if exhausted:
                         await conn.execute(
                             """UPDATE eos_sg_rounds SET status = 'revealed', reveal_reason = 'exhausted',
@@ -407,7 +483,23 @@ class SingGuessGame(GameModule):
                         )
                         result.update(revealed=False, opens_at_ms=opens_at)
             self._clear_buzz()
-        await broadcast()
+            if not result.get("revealed", True):
+                round_id = r["id"]
+                attempt = {"team_id": team_id, "player_name": r["buzz_player_name"] or "", "correct": False}
+
+                def reopened(pub: dict) -> bool:
+                    rnd = (pub.get("game") or {}).get("round") if pub.get("active_game") == KEY else None
+                    if not rnd or rnd["id"] != round_id or rnd["status"] != "judging":
+                        return False
+                    rnd.update(
+                        status="open", opens_at_ms=opens_at, buzz=None, buzz_list=[],
+                        wrong_counts={str(k): v for k, v in wrong.items()},
+                        locked_team_ids=sorted(locked), attempts=[*rnd["attempts"], attempt],
+                    )
+                    return True
+
+                send_patch_soon(reopened)  # same reason as start()
+        broadcast_soon(invalidate=True)
         return result
 
     async def undo(self) -> None:

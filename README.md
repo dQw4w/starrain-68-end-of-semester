@@ -175,7 +175,12 @@ Docker, the same image as production:
    one Docker web service. Fill in `DATABASE_URL` (use the **Transaction
    pooler**, port 6543) and `ADMIN_PIN`. Add `SUPABASE_URL` and
    `SUPABASE_SERVICE_KEY` under Environment only if you want Storage.
-3. Keep it at **one instance**. The WebSocket hub and the buzz window live in
+3. **Region**: pick **Singapore**. It's the closest Render region to both
+   Taiwan and Supabase's Tokyo region, and every database query and phone
+   message pays that distance. The default (Oregon) makes everything
+   noticeably slower. The region can't be changed later: to move, create a
+   new service and delete the old one.
+4. Keep it at **one instance**. The WebSocket hub and the buzz window live in
    memory. The `free` plan works but sleeps after 15 minutes idle, so open
    the site a few minutes before the event starts, or use `starter`.
 
