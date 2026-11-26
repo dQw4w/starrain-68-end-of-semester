@@ -62,7 +62,15 @@ start time, uploaded audio file plus start time (to skip the intro), an
 optional cover image URL, and notes. The editor has preview buttons and
 **⏱ 設為目前位置**, which sets a start point while you listen. Without an
 uploaded file, the headphones play the YouTube audio instead (an ad may play
-— upload files to avoid that). Use **匯入/匯出** to back up the library as
+— upload files to avoid that).
+
+A song with a YouTube link but no file shows **⬇ 從 YouTube 下載音檔**. The
+server downloads the audio track with yt-dlp and stores it like an upload.
+**⬇ 從 YouTube 補齊音檔** in the library toolbar does the same for every
+such song, one at a time. YouTube sometimes blocks cloud servers ("Sign in
+to confirm you're not a bot"). If that happens on Render, set `YTDLP_COOKIES`
+to the contents of a `cookies.txt` exported from a logged-in browser, or run
+the app locally against the same database and download from there. Use **匯入/匯出** to back up the library as
 JSON.
 
 **About ads:** no YouTube embed can promise there won't be ads. The reveal

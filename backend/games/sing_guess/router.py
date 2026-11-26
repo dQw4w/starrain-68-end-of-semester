@@ -9,6 +9,7 @@ from config import MAX_UPLOAD_BYTES
 from core.state import broadcast
 from db import get_pool
 from games.sing_guess.engine import GameError, game, parse_youtube_id
+from games.sing_guess.ytaudio import YtAudioError, fetch_youtube_audio
 from storage import storage
 
 admin_router = APIRouter(dependencies=[Depends(require_admin)])
@@ -104,19 +105,38 @@ async def upload_audio(song_id: int, file: UploadFile = File(...)):
     ctype = file.content_type or "audio/mpeg"
     if not (ctype.startswith("audio/") or ctype.startswith("video/") or ctype == "application/octet-stream"):
         raise HTTPException(400, "請上傳音訊檔（mp3 / m4a / ogg / wav…）")
-    path = storage.new_path(f"songs/{song_id}", file.filename or "audio.mp3")
+    return await _store_audio(song_id, data, file.filename or "audio.mp3", ctype, old["audio_path"])
+
+
+async def _store_audio(song_id: int, data: bytes, filename: str, ctype: str, old_path: str | None) -> dict:
+    path = storage.new_path(f"songs/{song_id}", filename)
     try:
         await storage.upload(path, data, ctype)
     except Exception as e:
         raise HTTPException(502, f"上傳失敗：{e}")
-    await pool.execute(
+    await get_pool().execute(
         "UPDATE eos_sg_songs SET audio_path = $2, audio_mime = $3, updated_at = now() WHERE id = $1",
         song_id, path, ctype,
     )
-    if old["audio_path"]:
-        await storage.delete(old["audio_path"])
+    if old_path:
+        await storage.delete(old_path)
     await broadcast()
-    return {"ok": True, "audio_url": await storage.url(path)}
+    return {"ok": True, "audio_url": await storage.url(path), "size": len(data)}
+
+
+@admin_router.post("/songs/{song_id}/audio-from-youtube")
+async def audio_from_youtube(song_id: int):
+    """Download the song's YouTube audio with yt-dlp and store it as the song's audio file."""
+    row = await get_pool().fetchrow("SELECT youtube_id, audio_path FROM eos_sg_songs WHERE id = $1", song_id)
+    if row is None:
+        raise HTTPException(404, "找不到歌曲")
+    if not row["youtube_id"]:
+        raise HTTPException(400, "這首歌沒有 YouTube 連結")
+    try:
+        data, ext, mime = await fetch_youtube_audio(row["youtube_id"])
+    except YtAudioError as e:
+        raise HTTPException(502, f"YouTube 下載失敗：{e}")
+    return await _store_audio(song_id, data, f"audio.{ext}", mime, row["audio_path"])
 
 
 @admin_router.delete("/songs/{song_id}/audio")

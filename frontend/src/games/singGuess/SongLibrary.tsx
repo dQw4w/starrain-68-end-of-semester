@@ -77,6 +77,7 @@ export function SongLibrary({ refreshKey }: { refreshKey: unknown }) {
   const [editing, setEditing] = useState<number | 'new' | null>(null)
   const [showImport, setShowImport] = useState(false)
   const list = applyFilter(songs, filter)
+  const ytOnly = songs.filter((s) => s.youtube_id && !s.has_audio)
 
   return (
     <div className="space-y-3">
@@ -87,6 +88,7 @@ export function SongLibrary({ refreshKey }: { refreshKey: unknown }) {
         <button className="btn" onClick={() => setShowImport((v) => !v)}>
           匯入 / 匯出
         </button>
+        {ytOnly.length > 0 && <BulkYoutubeAudio songs={ytOnly} onProgress={reload} />}
         <span className="text-sm text-slate-400">
           共 {songs.length} 首，有音檔 {songs.filter((s) => s.has_audio).length} 首
         </span>
@@ -146,6 +148,42 @@ export function SongLibrary({ refreshKey }: { refreshKey: unknown }) {
         />
       )}
     </div>
+  )
+}
+
+/** Downloads the YouTube audio for every song that has a link but no file, one at a time. */
+function BulkYoutubeAudio({ songs, onProgress }: { songs: SongRow[]; onProgress: () => void | Promise<void> }) {
+  const [running, setRunning] = useState<{ done: number; total: number; current: string; failed: string[] } | null>(null)
+
+  const run = async () => {
+    if (!confirm(`用 yt-dlp 為 ${songs.length} 首只有 YouTube 連結的歌曲下載音檔？\n每首約 10–30 秒。`)) return
+    const queue = [...songs]
+    const failed: string[] = []
+    for (let i = 0; i < queue.length; i++) {
+      const s = queue[i]
+      setRunning({ done: i, total: queue.length, current: s.title, failed: [...failed] })
+      try {
+        await api(`${SG}/songs/${s.id}/audio-from-youtube`, { admin: true, method: 'POST' })
+      } catch (e) {
+        failed.push(`${s.title}：${e instanceof Error ? e.message : String(e)}`)
+      }
+      await onProgress()
+    }
+    setRunning(null)
+    alert(failed.length ? `完成，${failed.length} 首失敗：\n\n${failed.join('\n')}` : `完成！已下載 ${queue.length} 首。`)
+  }
+
+  if (running)
+    return (
+      <span className="chip chip-on">
+        ⬇ 下載中 {running.done + 1}/{running.total}：{running.current}
+        {running.failed.length > 0 && <span className="ml-2 text-rose-300">（{running.failed.length} 失敗）</span>}
+      </span>
+    )
+  return (
+    <button className="btn" onClick={() => void run()} title="用 yt-dlp 從 YouTube 下載音檔並存入資料庫">
+      ⬇ 從 YouTube 補齊音檔（{songs.length} 首）
+    </button>
   )
 }
 
@@ -216,6 +254,7 @@ function SongEditor({ songId, languages, onClose }: { songId: number | null; lan
   const [d, setD] = useState<Draft>({ title: '', artist: '', language: '', difficulty: 3, youtube: '', video_start: '0', audio_start: '0', cover_url: '', notes: '' })
   const [saving, setSaving] = useState(false)
   const [uploading, setUploading] = useState(false)
+  const [fetchingYt, setFetchingYt] = useState(false)
   const [dirty, setDirty] = useState(false)
   const audio = useRef<HTMLAudioElement>(null)
   const yt = useRef<YouTubeHandle>(null)
@@ -291,6 +330,20 @@ function SongEditor({ songId, languages, onClose }: { songId: number | null; lan
       alert(e instanceof Error ? e.message : String(e))
     } finally {
       setUploading(false)
+    }
+  }
+
+  const fetchFromYoutube = async () => {
+    if (!id) return
+    if (dirty) await save(false) // the server downloads the *saved* YouTube link
+    setFetchingYt(true)
+    try {
+      await api(`${SG}/songs/${id}/audio-from-youtube`, { admin: true, method: 'POST' })
+      await load(id)
+    } catch (e) {
+      alert(e instanceof Error ? e.message : String(e))
+    } finally {
+      setFetchingYt(false)
     }
   }
 
@@ -423,6 +476,11 @@ function SongEditor({ songId, languages, onClose }: { songId: number | null; lan
                 )}
               </div>
               <div className="flex flex-wrap items-center gap-2 text-sm">
+                {ytId && !song?.has_audio && (
+                  <button className="btn btn-primary" disabled={fetchingYt || uploading} onClick={() => void fetchFromYoutube()}>
+                    {fetchingYt ? '從 YouTube 下載中…（約 10–30 秒）' : '⬇ 從 YouTube 下載音檔'}
+                  </button>
+                )}
                 <label className="btn cursor-pointer">
                   {uploading ? '上傳中…' : song?.has_audio ? '更換音檔' : '上傳音檔'}
                   <input

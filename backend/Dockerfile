@@ -7,6 +7,9 @@ COPY frontend/ .
 RUN npx vite build --outDir /out --emptyOutDir
 
 FROM python:3.12-slim
+# Deno: the JavaScript runtime yt-dlp uses to solve YouTube's player challenges
+# (admin → 題庫 → 從 YouTube 下載音檔).
+COPY --from=denoland/deno:bin-2.5.6 /deno /usr/local/bin/deno
 WORKDIR /app
 COPY backend/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
