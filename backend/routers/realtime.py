@@ -20,7 +20,7 @@ import auth
 from auth import get_player_by_token, is_valid_session
 from core.clock import now_ms
 from core.hub import hub
-from core.state import admin_state, broadcast_soon, public_state
+from core.state import admin_state, broadcast_soon, public_state, send_private
 from games import GAMES
 
 router = APIRouter()
@@ -48,7 +48,10 @@ async def websocket_endpoint(ws: WebSocket, role: str = "display", token: str = 
         if role == "admin":
             await hub.send(ws, {"type": "admin_state", "state": await admin_state()})
         else:
-            await hub.send(ws, {"type": "state", "state": await public_state()})
+            pub = await public_state()
+            await hub.send(ws, {"type": "state", "state": pub})
+            if player:
+                await send_private(pub["active_game"], {player["id"]})
         if player:
             broadcast_soon()  # admin sees the player come online
 

@@ -141,7 +141,10 @@ export default function PlayerPage() {
 function JoinForm({ onJoined }: { onJoined: (token: string, me: Me) => void }) {
   const [teams, setTeams] = useState<Pick<Team, 'id' | 'name' | 'color'>[] | null>(null)
   const [name, setName] = useState('')
-  const [teamId, setTeamId] = useState<number | null>(null)
+  // Each team has its own QR code (/play?team=ID): the team is chosen already.
+  const qrTeam = Number(new URLSearchParams(location.search).get('team')) || null
+  const [teamId, setTeamId] = useState<number | null>(qrTeam)
+  const [choosing, setChoosing] = useState(!qrTeam)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
@@ -182,7 +185,21 @@ function JoinForm({ onJoined }: { onJoined: (token: string, me: Me) => void }) {
           autoComplete="nickname"
         />
       </label>
-      <div className="space-y-2">
+      {!choosing && teams && (() => {
+        const t = teams.find((x) => x.id === teamId)
+        if (!t) return null
+        return (
+          <div className="space-y-2 text-center">
+            <div className="rounded-2xl px-3 py-6 text-3xl font-black text-white" style={{ backgroundColor: t.color }}>
+              {t.name}
+            </div>
+            <button type="button" className="text-sm text-slate-400 underline" onClick={() => setChoosing(true)}>
+              不是這一隊？
+            </button>
+          </div>
+        )
+      })()}
+      <div className={`space-y-2 ${!choosing && teams?.some((x) => x.id === teamId) ? 'hidden' : ''}`}>
         <div className="text-slate-300">選擇隊伍</div>
         {teams === null ? (
           <div className="text-slate-500">載入中…</div>

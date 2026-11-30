@@ -10,6 +10,8 @@ export interface Live {
   connected: boolean
   state: PublicState | null
   adminState: AdminState | null
+  /** Latest per-player private state per game ({"type": "private"} messages). */
+  privateState: Record<string, any>
   clock: ClockSync
   send: (msg: object) => boolean
   /** Subscribe to raw messages (buzz acks, display commands...). */
@@ -27,6 +29,7 @@ export function useLive(role: Role, token: string | null, onAuthFail?: () => voi
   const [connected, setConnected] = useState(false)
   const [state, setState] = useState<PublicState | null>(null)
   const [adminState, setAdminState] = useState<AdminState | null>(null)
+  const [privateState, setPrivateState] = useState<Record<string, any>>({})
   const [rtt, setRtt] = useState(NaN)
   const clockRef = useRef(new ClockSync())
   const wsRef = useRef<WebSocket | null>(null)
@@ -74,6 +77,7 @@ export function useLive(role: Role, token: string | null, onAuthFail?: () => voi
           return
         }
         if (msg.type === 'state') setState(msg.state)
+        else if (msg.type === 'private') setPrivateState((p) => ({ ...p, [msg.game]: msg.state }))
         else if (msg.type === 'admin_state') {
           setAdminState(msg.state)
           setState(msg.state)
@@ -130,7 +134,7 @@ export function useLive(role: Role, token: string | null, onAuthFail?: () => voi
     }
   }, [])
 
-  return { connected, state, adminState, clock: clockRef.current, send, subscribe, rtt }
+  return { connected, state, adminState, privateState, clock: clockRef.current, send, subscribe, rtt }
 }
 
 /** Re-render on an interval (for countdowns). */

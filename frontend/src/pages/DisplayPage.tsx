@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
 import { ConnDot } from '../components/ConnDot'
-import { JoinQR, joinUrl } from '../components/JoinQR'
+import { JoinQR, joinUrl, joinUrlIsLocal, TeamQR, teamJoinUrl } from '../components/JoinQR'
 import { Podium } from '../components/Podium'
-import { ScoreBar, ScoreTable } from '../components/Scoreboard'
+import { ScoreBar } from '../components/Scoreboard'
 import { GAME_FRONTENDS } from '../games/registry'
 import { useLive } from '../lib/live'
 import { sfx } from '../lib/sfx'
@@ -65,28 +65,29 @@ export default function DisplayPage() {
 }
 
 function Lobby({ state }: { state: PublicState }) {
-  const hasScores = state.teams.some((t) => t.score !== 0)
-  return (
-    <div className="grid w-full grid-cols-[auto_1fr] items-center gap-[4vw] px-[4vw]">
+  const teams = state.teams
+  if (!teams.length)
+    return (
       <div className="flex flex-col items-center gap-[1vw]">
         <div className="text-[2.6vw] font-black">掃描加入 👇</div>
         <JoinQR url={joinUrl(state.join_url)} size={Math.round(window.innerWidth * 0.2)} />
+        <div className="text-[2vw] text-slate-400">等待主持人建立隊伍…</div>
       </div>
-      <div>
-        {hasScores ? (
-          <ScoreTable teams={state.teams} games={state.games} large />
-        ) : (
-          <div className="grid grid-cols-2 gap-[1.5vw]">
-            {state.teams.map((t) => (
-              <div key={t.id} className="rounded-2xl p-[1.5vw] text-white" style={{ backgroundColor: t.color }}>
-                <div className="text-[2.6vw] font-black">{t.name}</div>
-                <div className="text-[1.6vw] opacity-90">{t.player_count} 人</div>
-              </div>
-            ))}
-            {!state.teams.length && <div className="text-[2vw] text-slate-400">等待主持人建立隊伍…</div>}
-          </div>
-        )}
+    )
+  // One QR per team: scanning it joins that team directly.
+  const cols = Math.min(teams.length, teams.length <= 4 ? 4 : Math.ceil(teams.length / 2))
+  const rows = Math.ceil(teams.length / cols)
+  const size = Math.round(Math.min((window.innerWidth * 0.8) / cols - 60, (window.innerHeight * 0.62) / rows - 110))
+  const local = joinUrlIsLocal(joinUrl(state.join_url))
+  return (
+    <div className="flex w-full flex-col items-center gap-[1.5vw]">
+      <div className="text-[2.6vw] font-black">掃描「你們隊」的 QR code 加入 👇</div>
+      <div className="grid gap-[2vw]" style={{ gridTemplateColumns: `repeat(${cols}, auto)` }}>
+        {teams.map((t) => (
+          <TeamQR key={t.id} url={teamJoinUrl(state.join_url, t.id)} name={t.name} color={t.color} size={Math.max(120, size)} sub={`${t.player_count} 人`} />
+        ))}
       </div>
+      {local && <div className="text-[1.3vw] text-amber-300">⚠️ 手機無法開啟 localhost，請到主持人「總覽」設定加入網址</div>}
     </div>
   )
 }

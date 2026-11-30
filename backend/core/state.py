@@ -128,6 +128,26 @@ async def send_patch(patch: Callable[[dict], bool | None]) -> None:
 _tasks: set[asyncio.Task] = set()
 
 
+async def send_private(active_game: str | None, player_ids: set[int] | None = None) -> None:
+    """Each online player's private state for the active game (see GameModule.private_states)."""
+    from games import GAMES
+
+    game = GAMES.get(active_game or "")
+    if game is None:
+        return
+    ids = hub.online_player_ids() if player_ids is None else player_ids
+    if not ids:
+        return
+    try:
+        states = await game.private_states(ids)
+    except Exception:
+        logger.exception("private_states failed for {}", game.key)
+        return
+    await asyncio.gather(*(
+        hub.to_player(pid, {"type": "private", "game": game.key, "state": st}) for pid, st in states.items()
+    ))
+
+
 def send_patch_soon(patch: Callable[[dict], bool | None]) -> None:
     """send_patch() without waiting for the sockets (callers hold game locks)."""
     t = asyncio.get_running_loop().create_task(send_patch(patch))
@@ -160,6 +180,7 @@ async def broadcast(invalidate: bool = False) -> None:
                 adm_task = asyncio.create_task(admin_state(pub))
                 _last_public = pub
                 await hub.to_public({"type": "state", "state": pub})
+                await send_private(pub["active_game"])
                 await hub.to_admins({"type": "admin_state", "state": await adm_task})
             except Exception:
                 logger.exception("broadcast failed")

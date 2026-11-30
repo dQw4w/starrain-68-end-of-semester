@@ -2,13 +2,15 @@
 
 A platform for live party games, played in a room with a projector, a host
 laptop, and everyone's phones. Teams, players and **one shared scoreboard**
-live at the platform level. Each game is a pluggable module. The first game
-is **你唱我猜**, described in [outline.txt](outline.txt).
+live at the platform level. Each game is a pluggable module. Two games so far,
+played in this order: **你畫我猜** (one-stroke relay drawing) and **你唱我猜**
+(described in [outline.txt](outline.txt)).
 
 | Page | Who | What |
 |---|---|---|
 | `/display` | projector | live scores, current question, buzz winner, answer reveal + MV, join QR code, podium |
-| `/play` | every player's phone | join with a name + team, then the active game's controls (the 搶答 buzzer) |
+| `/play` | every player's phone | join with a name (team comes from the QR code), then the active game's controls |
+| `/qr` | print it | one QR code per team; scanning it joins that team |
 | `/admin` | host (PIN) | teams/players, switch game on screen, manual score adjust, each game's console |
 
 ## Stack
@@ -27,6 +29,41 @@ frontend into `backend/static`, and FastAPI serves both the API and the SPA.
   private bucket and signed URLs. Supabase's free plan gives the database
   500 MB, shared with anything else in the project, and a song is about 4 MB.
   For a big library, use Storage.
+
+## Joining
+
+Each team has its own QR code: the projector's lobby shows them all, and
+**/qr** (admin → 🔳 各隊 QR) is a printable sheet. A team's code opens
+`/play?team=<id>`, so players only type their name. Plain `/play` still lets
+them pick a team.
+
+## 你畫我猜 — how a question works
+
+Physical whiteboards. The app handles the word, the guesses and the scoring.
+
+1. **/admin → 你畫我猜 → 控制台**: pick a word from the word bank (or 🎲, or
+   type one on the spot, with optional accepted aliases). Every team gets the
+   same word. Each team's guesser rotates through its players automatically
+   (an online player is preferred); the host can change it per team.
+2. **▶ 開始**: every drawer's phone shows the word; the guesser's phone and
+   the projector don't. Teammates take turns drawing, one stroke each.
+3. The guesser types a guess on their phone. An exact match with the word or
+   an alias (ignoring case, full/half width, spaces, punctuation) is correct
+   automatically; anything else waits for the host's ✔ / ✘. 3 attempts per
+   question (configurable).
+4. Score = points for the attempt it took (default 30 / 20 / 10) + a speed
+   bonus by finishing order (default +15 / +10 / +5). Order is by when the
+   correct guess *reached the server*, not when the host judged it.
+5. **🚫 DQ** per team (rule violation): 0 points for the question, and the
+   team leaves the ranking. **↶ 撤銷** takes back the team's last verdict;
+   **✔ 主持人判對** counts a spoken answer. Scores are recomputed after every
+   change, so fixing a mistake after the reveal is safe.
+6. The answer is revealed automatically once every team is done (or the
+   optional time limit is up and nothing is waiting to be judged), or with
+   **公布答案**.
+
+Word bank: **題庫** — add words with aliases and a category, or paste many at
+once (one per line, aliases after commas: `長頸鹿, 麒麟鹿`).
 
 ## 你唱我猜 — how a round works
 
@@ -146,6 +183,7 @@ scores**):
 
 ```bash
 BASE_URL=http://localhost:8000 .venv/bin/python scripts/e2e_sing_guess.py
+BASE_URL=http://localhost:8000 .venv/bin/python scripts/e2e_draw_guess.py
 ```
 
 Docker, the same image as production:
@@ -200,6 +238,8 @@ are all shared. A new game needs only:
 - Award points **only** through `core.scores.award(team_id, key, points, ...)`.
   That's what puts them on the shared scoreboard, with a per-game breakdown.
 - Call `core.state.broadcast()` after changing anything.
+- Data only some players may see (e.g. 你畫我猜's word) goes in
+  `private_states()`, never in `public_state()`.
 - Register the instance in `games/__init__.py`.
 - A buzz-based game can reuse `core/buzzer.py` (`normalize_buzz_ts`,
   `BuzzCollector`) and the frontend `BuzzButton`.
@@ -220,12 +260,12 @@ backend/
   core/        hub.py (WebSocket hub) · state.py (snapshots + broadcast)
                scores.py (shared scoreboard) · buzzer.py (fair buzz) · clock.py
   routers/     public.py (state, join) · admin.py (teams, players, scores, resets) · realtime.py (/ws) · media.py (/media)
-  games/       base.py · __init__.py (registry) · sing_guess/ (schema, engine, router)
+  games/       base.py · __init__.py (registry) · draw_guess/ · sing_guess/ (each: schema, engine, router)
 frontend/src/
-  pages/       DisplayPage · PlayerPage · AdminPage
+  pages/       DisplayPage · PlayerPage · AdminPage · QrPage
   admin/       Overview (screen switch, scoreboard, adjustments) · TeamsPlayers
   lib/         live.ts (socket + snapshots) · clock.ts (clock sync) · sfx.ts · youtube.ts
   components/  BuzzButton · Scoreboard · Podium · YouTubePlayer · JoinQR …
-  games/       registry.tsx · types.ts · singGuess/
-scripts/e2e_sing_guess.py
+  games/       registry.tsx · types.ts · drawGuess/ · singGuess/
+scripts/e2e_draw_guess.py · e2e_sing_guess.py
 ```

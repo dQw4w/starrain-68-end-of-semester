@@ -77,6 +77,9 @@ function AdminShell({ token }: { token: string }) {
           <a className="btn" href="/play" target="_blank" rel="noreferrer">
             📱 玩家頁
           </a>
+          <a className="btn" href="/qr" target="_blank" rel="noreferrer" title="每隊一個 QR code，可列印">
+            🔳 各隊 QR
+          </a>
           <button
             className="btn"
             onClick={async () => {

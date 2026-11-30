@@ -2,6 +2,7 @@ import { Link, Navigate, Route, Routes } from 'react-router-dom'
 import AdminPage from './pages/AdminPage'
 import DisplayPage from './pages/DisplayPage'
 import PlayerPage from './pages/PlayerPage'
+import QrPage from './pages/QrPage'
 
 function Home() {
   const links = [
@@ -32,6 +33,7 @@ export default function App() {
       <Route path="/play" element={<PlayerPage />} />
       <Route path="/display" element={<DisplayPage />} />
       <Route path="/admin" element={<AdminPage />} />
+      <Route path="/qr" element={<QrPage />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   )

@@ -41,6 +41,13 @@ class GameModule:
         """Snapshot for the admin page (always sent)."""
         return {}
 
+    async def private_states(self, player_ids: set[int]) -> dict[int, dict]:
+        """Per-player data that must NOT go to everyone (e.g. a secret word
+        only some players may see). Sent to each online player as
+        {"type": "private", "game": key, "state": ...} with every broadcast
+        while this game is active, and when a player connects."""
+        return {}
+
     async def handle_ws(self, role: str, player: dict | None, msg: dict, arrival_ms: int) -> dict | None:
         """A WebSocket message addressed to this game ({"game": key, ...}).
         `player` is the fresh DB row for player sockets. Return value, if
