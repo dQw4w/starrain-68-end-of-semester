@@ -30,6 +30,21 @@ frontend into `backend/static`, and FastAPI serves both the API and the SPA.
   500 MB, shared with anything else in the project, and a song is about 4 MB.
   For a big library, use Storage.
 
+## Scoring across games
+
+**總覽 → 比分** switches between:
+
+- **合併計分**: one total across all games. The projector and phones rank teams
+  by it, and 🏆 頒獎台 shows the final total.
+- **分開計分**: each game is ranked on its own. While a game is on screen, the
+  projector and phones show that game's scores and ranks. The lobby shows each
+  game's score side by side, and the screen switcher has one podium per game
+  (頒獎台：你畫我猜 / 頒獎台：你唱我猜).
+
+It can be switched at any time; the score records don't change. Manual
+adjustments choose which game they count toward (計入). In combined mode they
+can also be 不分遊戲, which only affects the total.
+
 ## Joining
 
 Each team has its own QR code: the projector's lobby shows them all, and
@@ -58,9 +73,11 @@ Physical whiteboards. The app handles the word, the guesses and the scoring.
    team leaves the ranking. **↶ 撤銷** takes back the team's last verdict;
    **✔ 主持人判對** counts a spoken answer. Scores are recomputed after every
    change, so fixing a mistake after the reveal is safe.
-6. The answer is revealed automatically once every team is done (or the
-   optional time limit is up and nothing is waiting to be judged), or with
-   **公布答案**.
+6. The answer is revealed automatically only once **every** team is done:
+   guessed right, used up its attempts, or was DQ'd. (A team with no players
+   doesn't count.) The optional time limit only closes guessing; the host then
+   reveals with **公布答案**, which asks for confirmation while any team is
+   still playing.
 
 Word bank: **題庫** — add words with aliases and a category, or paste many at
 once (one per line, aliases after commas: `長頸鹿, 麒麟鹿`).

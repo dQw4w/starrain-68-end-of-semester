@@ -1,6 +1,7 @@
 """Platform-level admin endpoints: login, teams, players, active game,
 shared scoreboard, resets, display remote-control."""
 import re
+from typing import Literal
 
 import asyncpg
 from fastapi import APIRouter, Depends, HTTPException
@@ -9,7 +10,7 @@ from pydantic import BaseModel, Field
 from auth import create_session, delete_session, players_changed, require_admin, verify_admin_pin
 from core import scores
 from core.hub import hub
-from core.state import SPECIAL_SCREENS, admin_state, broadcast, invalidate_event, set_active_game
+from core.state import admin_state, broadcast, invalidate_event, is_special_screen, set_active_game
 from db import get_pool
 from games import GAMES
 
@@ -42,6 +43,7 @@ async def get_admin_state():
 class EventIn(BaseModel):
     event_title: str | None = Field(default=None, max_length=60)
     join_url: str | None = Field(default=None, max_length=200)
+    score_mode: Literal["combined", "separate"] | None = None
     active_game: str | None = None
     set_active_game: bool = False
 
@@ -59,9 +61,11 @@ async def update_event(body: EventIn):
         if url and not re.match(r"^https?://", url):
             url = "http://" + url
         await get_pool().execute("UPDATE eos_event_state SET join_url = $1 WHERE id = 1", url)
+    if body.score_mode is not None:
+        await get_pool().execute("UPDATE eos_event_state SET score_mode = $1 WHERE id = 1", body.score_mode)
     invalidate_event()
     if body.set_active_game:
-        if body.active_game is not None and body.active_game not in GAMES and body.active_game not in SPECIAL_SCREENS:
+        if body.active_game is not None and body.active_game not in GAMES and not is_special_screen(body.active_game):
             raise HTTPException(404, "沒有這個遊戲")
         await set_active_game(body.active_game)
     await broadcast()
@@ -156,14 +160,19 @@ class ScoreIn(BaseModel):
     team_id: int
     points: int = Field(ge=-100000, le=100000)
     note: str = Field(default="", max_length=100)
+    # Which game's scoreboard the adjustment counts toward ("manual" = none in
+    # particular; it then only shows up in the combined total).
+    game_key: str = "manual"
 
 
 @router.post("/scores", dependencies=[Depends(require_admin)])
 async def adjust_score(body: ScoreIn):
     if body.points == 0:
         raise HTTPException(400, "分數不可為 0")
+    if body.game_key != "manual" and body.game_key not in GAMES:
+        raise HTTPException(404, "沒有這個遊戲")
     try:
-        await scores.award(body.team_id, "manual", body.points, "manual", None, body.note.strip())
+        await scores.award(body.team_id, body.game_key, body.points, "manual", None, body.note.strip())
     except asyncpg.ForeignKeyViolationError:
         raise HTTPException(404, "找不到隊伍")
     await broadcast()
@@ -186,7 +195,7 @@ async def delete_score_event(event_id: int):
     are retracted through the game itself (e.g. 撤銷判定) so the game's own
     records stay consistent."""
     deleted = await get_pool().fetchval(
-        "DELETE FROM eos_score_events WHERE id = $1 AND game_key = 'manual' RETURNING id", event_id
+        "DELETE FROM eos_score_events WHERE id = $1 AND reason = 'manual' RETURNING id", event_id
     )
     if deleted is None:
         raise HTTPException(400, "只能刪除手動調整的分數")
@@ -212,7 +221,7 @@ async def reset(body: ResetIn):
             await g.reset(conn)
             await scores.clear_game(g.key, conn)
         if body.clear_manual_scores:
-            await scores.clear_game("manual", conn)
+            await scores.clear_manual(conn)
         kicked: list[int] = []
         if body.clear_players:
             kicked = [r["id"] for r in await conn.fetch("DELETE FROM eos_players RETURNING id")]

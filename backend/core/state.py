@@ -15,8 +15,18 @@ from core.hub import hub
 from core.scores import team_scores
 from db import get_pool
 
-# Non-game screens the admin can put on the display / phones.
-SPECIAL_SCREENS = {"__podium"}
+# Non-game screens the admin can put on the display / phones:
+#   "__podium"         final ranking (combined scores)
+#   "__podium:<game>"  one game's ranking (for score_mode "separate")
+PODIUM = "__podium"
+
+
+def is_special_screen(key: str | None) -> bool:
+    from games import GAMES
+
+    if key == PODIUM:
+        return True
+    return bool(key) and key.startswith(PODIUM + ":") and key.split(":", 1)[1] in GAMES
 
 
 # The event row changes only through this app (single instance), so keep it in
@@ -27,7 +37,7 @@ _event: dict | None = None
 async def get_event() -> dict:
     global _event
     if _event is None:
-        row = await get_pool().fetchrow("SELECT event_title, active_game, join_url FROM eos_event_state WHERE id = 1")
+        row = await get_pool().fetchrow("SELECT event_title, active_game, join_url, score_mode FROM eos_event_state WHERE id = 1")
         _event = dict(row)
     return dict(_event)
 
@@ -48,7 +58,7 @@ async def public_state() -> dict:
     from games import GAMES  # late import: game modules import this module
 
     event = await get_event()
-    active = event["active_game"] if event["active_game"] in GAMES or event["active_game"] in SPECIAL_SCREENS else None
+    active = event["active_game"] if event["active_game"] in GAMES or is_special_screen(event["active_game"]) else None
 
     async def game_state():
         if active not in GAMES:
@@ -64,6 +74,7 @@ async def public_state() -> dict:
     teams, game = await asyncio.gather(team_scores(), game_state())
     return {
         "event_title": event["event_title"],
+        "score_mode": event["score_mode"],
         "join_url": event["join_url"] or config.PUBLIC_URL,
         "join_url_custom": event["join_url"],
         "active_game": active,

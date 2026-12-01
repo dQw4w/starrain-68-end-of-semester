@@ -16,8 +16,8 @@ CREATE TABLE IF NOT EXISTS eos_dg_config (
     -- Exact match (ignoring case/spaces/punctuation) against the word or an
     -- alias is judged correct automatically; anything else waits for the host.
     auto_exact BOOLEAN NOT NULL DEFAULT TRUE,
-    -- Reveal the word once every team is done (or time is up and nothing is
-    -- waiting to be judged).
+    -- Reveal the word once every team is done: guessed right, used up its
+    -- attempts, or was disqualified.
     auto_reveal BOOLEAN NOT NULL DEFAULT TRUE
 );
 INSERT INTO eos_dg_config (id) VALUES (1) ON CONFLICT (id) DO NOTHING;

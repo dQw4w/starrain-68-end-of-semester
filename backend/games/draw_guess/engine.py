@@ -35,6 +35,9 @@ from games.base import GameModule
 
 KEY = "draw_guess"
 MAX_GUESS_LEN = 40
+# A team is done when it guessed right, used up its attempts, or was
+# disqualified. "absent" = a team with no players at all (it can't play, so it
+# mustn't hold the reveal back forever).
 RESOLVED = ("correct", "out", "dq", "absent")
 
 
@@ -50,12 +53,15 @@ def normalize(text: str) -> str:
     return "".join(ch for ch in unicodedata.normalize("NFKC", text or "").lower() if ch.isalnum())
 
 
-def evaluate(team_ids: list[int], rows: dict[int, dict], guesses: list[dict], cfg: dict) -> dict[int, dict]:
+def evaluate(
+    team_ids: list[int], rows: dict[int, dict], guesses: list[dict], cfg: dict,
+    empty_teams: frozenset[int] | set[int] = frozenset(),
+) -> dict[int, dict]:
     """Pure scoring for one question.
 
-    rows: team_id -> eos_dg_teams row; guesses: in submission order.
-    Status per team: dq | correct | pending | out | absent (no guesser, no
-    guesses) | guessing.
+    rows: team_id -> eos_dg_teams row; guesses: in submission order;
+    empty_teams: teams without any players.
+    Status per team: dq | correct | pending | out | absent (no players) | guessing.
     """
     max_attempts = int(cfg["max_attempts"])
     attempt_points = [int(x) for x in (cfg["attempt_points"] or [])]
@@ -81,7 +87,7 @@ def evaluate(team_ids: list[int], rows: dict[int, dict], guesses: list[dict], cf
             status = "pending"
         elif wrong >= max_attempts:
             status = "out"
-        elif not (row and row["guesser_player_id"]) and not gs:
+        elif t in empty_teams and not gs:
             status = "absent"
         else:
             status = "guessing"
@@ -137,7 +143,8 @@ class DrawGuessGame(GameModule):
     async def _load(self, db, qid: int):
         """(teams, rows by team, guesses) for one question."""
         queries = (
-            ("fetch", "SELECT id, name FROM eos_teams ORDER BY sort_order, id", ()),
+            ("fetch", "SELECT t.id, t.name, (SELECT count(*) FROM eos_players p WHERE p.team_id = t.id)::int AS players "
+                      "FROM eos_teams t ORDER BY t.sort_order, t.id", ()),
             ("fetch", "SELECT * FROM eos_dg_teams WHERE question_id = $1", (qid,)),
             ("fetch", "SELECT * FROM eos_dg_guesses WHERE question_id = $1 ORDER BY id", (qid,)),
         )
@@ -150,7 +157,8 @@ class DrawGuessGame(GameModule):
     async def _evaluate(self, db, q) -> tuple[dict, list[dict], dict, dict]:
         cfg = await self.config(db)
         teams, rows, guesses = await self._load(db, q["id"])
-        return cfg, teams, rows, evaluate([t["id"] for t in teams], rows, guesses, cfg)
+        empty = {t["id"] for t in teams if not t["players"]}
+        return cfg, teams, rows, evaluate([t["id"] for t in teams], rows, guesses, cfg, empty)
 
     def _payload(self, q, cfg: dict, teams: list[dict], rows: dict, ev: dict, full: bool) -> dict:
         """The question as the projector/phones (full=False) or host (full=True) see it."""
@@ -278,15 +286,12 @@ class DrawGuessGame(GameModule):
         return cfg, ev
 
     async def _maybe_auto_reveal(self, conn, q, cfg: dict, ev: dict) -> bool:
-        """Reveal once nothing is left to play: every team done, or time up —
-        but never while a guess is waiting for the host."""
+        """Reveal only once every team is done: guessed right, used up its
+        attempts, or was disqualified. (A time limit running out only closes
+        guessing; the host reveals.)"""
         if not cfg["auto_reveal"] or q["status"] != "active":
             return False
-        if any(e["pending"] for e in ev.values()):
-            return False
-        all_done = all(e["status"] in RESOLVED for e in ev.values())
-        time_up = q["ends_at_ms"] is not None and now_ms() >= q["ends_at_ms"]
-        if not (all_done or time_up):
+        if not all(e["status"] in RESOLVED for e in ev.values()):
             return False
         await conn.execute(
             "UPDATE eos_dg_questions SET status = 'revealed', revealed_at = now() WHERE id = $1", q["id"]
@@ -315,14 +320,9 @@ class DrawGuessGame(GameModule):
     async def _on_timeout(self, qid: int, ends_at_ms: int) -> None:
         try:
             await asyncio.sleep(max(0, ends_at_ms - now_ms()) / 1000 + 0.05)
-            async with self.lock:
-                async with get_pool().acquire() as conn, conn.transaction():
-                    q = await self.current_question(conn)
-                    if q is None or q["id"] != qid or q["status"] != "active":
-                        return
-                    cfg, _, _, ev = await self._evaluate(conn, q)
-                    await self._maybe_auto_reveal(conn, q, cfg, ev)
-            await broadcast()  # phones show 時間到 either way
+            # Guessing closes (guesses after ends_at are rejected); the answer
+            # stays hidden until the host reveals it.
+            await broadcast()
         except asyncio.CancelledError:
             pass
         except Exception:

@@ -33,6 +33,10 @@ CREATE TABLE IF NOT EXISTS eos_event_state (
 -- Address phones use to join (shown under the QR code). '' => PUBLIC_URL env,
 -- else the display's own address.
 ALTER TABLE eos_event_state ADD COLUMN IF NOT EXISTS join_url TEXT NOT NULL DEFAULT '';
+-- 'combined': one total across all games. 'separate': each game has its own
+-- scoreboard and ranking (the projector/phones show the current game's).
+ALTER TABLE eos_event_state ADD COLUMN IF NOT EXISTS score_mode TEXT NOT NULL DEFAULT 'combined'
+    CHECK (score_mode IN ('combined', 'separate'));
 INSERT INTO eos_event_state (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
 
 CREATE TABLE IF NOT EXISTS eos_teams (

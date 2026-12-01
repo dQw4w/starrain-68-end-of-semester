@@ -17,7 +17,10 @@ export function Overview({ admin }: { admin: AdminState }) {
   const screens: { key: string | null; label: string }[] = [
     { key: null, label: '🏠 大廳（QR code＋比分）' },
     ...admin.games.map((g) => ({ key: g.key, label: `${GAME_FRONTENDS[g.key]?.emoji ?? '🎮'} ${g.title}` })),
-    { key: '__podium', label: '🏆 頒獎台' },
+    // Separate scoring has no grand total: one podium per game instead.
+    ...(admin.score_mode === 'separate'
+      ? admin.games.map((g) => ({ key: `__podium:${g.key}`, label: `🏆 頒獎台：${g.title}` }))
+      : [{ key: '__podium', label: '🏆 頒獎台' }]),
   ]
 
   return (
@@ -62,8 +65,32 @@ export function Overview({ admin }: { admin: AdminState }) {
       </div>
 
       <div className="card space-y-3">
-        <div className="font-bold">總比分（所有遊戲共用）</div>
-        <ScoreTable teams={admin.teams} games={admin.games} />
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="font-bold">比分</span>
+          <span className="flex gap-1 text-sm">
+            {(
+              [
+                ['combined', '合併計分（各遊戲加總）'],
+                ['separate', '分開計分（每個遊戲各自排名）'],
+              ] as const
+            ).map(([mode, label]) => (
+              <button
+                key={mode}
+                className={`chip ${admin.score_mode === mode ? 'chip-on' : ''}`}
+                onClick={() => admin.score_mode !== mode && void adminCall('/api/admin/event', { score_mode: mode }, 'PUT')}
+              >
+                {label}
+              </button>
+            ))}
+          </span>
+        </div>
+        <div className="text-xs text-slate-400">
+          {admin.score_mode === 'separate'
+            ? '投影幕與手機顯示「目前遊戲」的分數與名次；大廳顯示各遊戲分數；頒獎台每個遊戲各一個。'
+            : '投影幕與手機顯示所有遊戲的總分與名次。'}
+          隨時可以切換，分數紀錄不受影響。
+        </div>
+        <ScoreTable teams={admin.teams} games={admin.games} separate={admin.score_mode === 'separate'} />
         <ManualAdjust admin={admin} />
       </div>
 
@@ -101,10 +128,17 @@ function ManualAdjust({ admin }: { admin: AdminState }) {
   const [teamId, setTeamId] = useState<number | ''>('')
   const [points, setPoints] = useState('5')
   const [note, setNote] = useState('')
+  const separate = admin.score_mode === 'separate'
+  const onScreen = admin.games.some((g) => g.key === admin.active_game) ? admin.active_game! : null
+  const [gameKey, setGameKey] = useState<string>(onScreen ?? (separate ? admin.games[0]?.key ?? 'manual' : 'manual'))
+  // Separate scoring: an adjustment has to belong to a game to count anywhere.
+  useEffect(() => {
+    if (separate && gameKey === 'manual') setGameKey(onScreen ?? admin.games[0]?.key ?? 'manual')
+  }, [separate, gameKey, onScreen, admin.games])
   const submit = async (sign: 1 | -1) => {
     const p = Math.abs(Math.floor(Number(points)))
     if (!teamId || !p) return
-    if (await adminCall('/api/admin/scores', { team_id: teamId, points: sign * p, note })) setNote('')
+    if (await adminCall('/api/admin/scores', { team_id: teamId, points: sign * p, note, game_key: gameKey })) setNote('')
   }
   return (
     <div className="flex flex-wrap items-end gap-2 border-t border-slate-700 pt-3 text-sm">
@@ -115,6 +149,17 @@ function ManualAdjust({ admin }: { admin: AdminState }) {
           {admin.teams.map((t) => (
             <option key={t.id} value={t.id}>
               {t.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="label">
+        計入
+        <select className="input" value={gameKey} onChange={(e) => setGameKey(e.target.value)}>
+          {!separate && <option value="manual">不分遊戲</option>}
+          {admin.games.map((g) => (
+            <option key={g.key} value={g.key}>
+              {g.title}
             </option>
           ))}
         </select>
@@ -159,10 +204,12 @@ function ScoreLog({ admin }: { admin: AdminState }) {
                 <td className={`p-1.5 text-right font-bold tabular-nums ${e.points > 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
                   {e.points > 0 ? `+${e.points}` : e.points}
                 </td>
-                <td className="p-1.5 text-slate-400">{gameTitle(e.game_key)}</td>
+                <td className="p-1.5 text-slate-400">
+                  {e.reason === 'manual' && e.game_key !== 'manual' ? `手動・${gameTitle(e.game_key)}` : gameTitle(e.game_key)}
+                </td>
                 <td className="p-1.5">{e.note}</td>
                 <td className="p-1.5 text-right">
-                  {e.game_key === 'manual' && (
+                  {e.reason === 'manual' && (
                     <button
                       className="text-xs text-rose-300 underline"
                       onClick={() => confirm('刪除這筆手動調整？') && void adminCall(`/api/admin/scores/${e.id}`, undefined, 'DELETE')}

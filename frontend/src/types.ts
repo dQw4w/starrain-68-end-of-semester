@@ -16,6 +16,7 @@ export interface GameInfo {
 /** Sent to displays + player phones. `game` is the active game's own state. */
 export interface PublicState {
   event_title: string
+  score_mode: 'combined' | 'separate'
   join_url: string
   join_url_custom: string
   active_game: string | null

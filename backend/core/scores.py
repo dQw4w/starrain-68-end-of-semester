@@ -23,8 +23,15 @@ async def retract(game_key: str, ref: str, conn: asyncpg.Connection | None = Non
 
 
 async def clear_game(game_key: str, conn: asyncpg.Connection | None = None) -> None:
+    """A game's own points. Manual adjustments filed under it are kept."""
     db = conn or get_pool()
-    await db.execute("DELETE FROM eos_score_events WHERE game_key = $1", game_key)
+    await db.execute("DELETE FROM eos_score_events WHERE game_key = $1 AND reason <> 'manual'", game_key)
+
+
+async def clear_manual(conn: asyncpg.Connection | None = None) -> None:
+    """Every manual adjustment, whichever game it was filed under."""
+    db = conn or get_pool()
+    await db.execute("DELETE FROM eos_score_events WHERE reason = 'manual'")
 
 
 async def team_scores() -> list[dict]:

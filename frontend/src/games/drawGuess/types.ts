@@ -92,5 +92,5 @@ export const STATUS_TEXT: Record<DGTeamStatus, string> = {
   correct: '答對！',
   out: '機會用完',
   dq: '違規 DQ',
-  absent: '沒有猜題者',
+  absent: '沒有隊員',
 }

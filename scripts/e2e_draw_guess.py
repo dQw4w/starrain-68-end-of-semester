@@ -63,8 +63,8 @@ async def main():
     async def question():
         return (await c.get("/api/admin/state", headers=H)).json()["games_admin"]["draw_guess"]["question"]
 
-    async def team_scores():
-        return {t["id"]: t["scores_by_game"].get("draw_guess", 0) for t in (await c.get("/api/state")).json()["teams"]}
+    async def team_scores():  # the three playing teams
+        return {t["id"]: t["scores_by_game"].get("draw_guess", 0) for t in (await c.get("/api/state")).json()["teams"] if t["id"] in T}
 
     await c.post("/api/admin/reset", json={"clear_manual_scores": True, "clear_players": True}, headers=H)
     for t in (await c.get("/api/teams")).json():
@@ -74,6 +74,8 @@ async def main():
 
     T = [(await c.post("/api/admin/teams", json={"name": n, "color": col}, headers=H)).json()["id"]
          for n, col in [("紅隊", "#e11d48"), ("藍隊", "#2563eb"), ("綠隊", "#16a34a")]]
+    # A team nobody joined: can't play, so it must not hold back the reveal.
+    await c.post("/api/admin/teams", json={"name": "空隊", "color": "#64748b"}, headers=H)
 
     async def join(name, team):
         d = (await c.post("/api/players", json={"name": name, "team_id": team})).json()
@@ -104,7 +106,7 @@ async def main():
     st = (await c.get("/api/state")).json()
     assert st["active_game"] == "draw_guess"
     assert "長頸鹿" not in json.dumps(st, ensure_ascii=False), "word must not be in the public state"
-    guessers = {t["team_id"]: t["guesser_player_id"] for t in q["teams"]}
+    guessers = {t["team_id"]: t["guesser_player_id"] for t in q["teams"] if t["team_id"] in T}
     assert guessers == {T[0]: a1.id, T[1]: b1.id, T[2]: c1.id}, "first question: first player of each team guesses"
     await settle()
     assert a2.private["role"] == "drawer" and a2.private["word"] is None, "word hidden until start"
@@ -131,12 +133,14 @@ async def main():
     await post("/judge", {"guess_id": blue_guess, "correct": True})
     s = await team_scores()
     assert s[T[1]] == 30 + 15 and s[T[0]] == 30 + 10, s
+    assert (await question())["status"] == "active", "green is still playing -> answer stays hidden"
     # Green: alias? no — 2 wrong, then correct on 3rd -> 10 + 5.
     for txt in ("馬", "斑馬"):
         assert (await c1.guess(qid, txt))["reason"] == "pending"
         q = await question()
         gid = next(t for t in q["teams"] if t["team_id"] == T[2])["attempts"][-1]["id"]
         await post("/judge", {"guess_id": gid, "correct": False})
+        assert (await question())["status"] == "active", "green still has attempts left"
     assert (await c1.guess(qid, "長頸鹿"))["reason"] == "correct"
     await settle()
     q = await question()
@@ -155,7 +159,7 @@ async def main():
     # ---- Q2: alias auto-match, out of attempts, undo, host-correct, rotation
     await post("/question", {"word_id": words["珍珠奶茶"]["id"]})
     q = await question()
-    guessers = {t["team_id"]: t["guesser_player_id"] for t in q["teams"]}
+    guessers = {t["team_id"]: t["guesser_player_id"] for t in q["teams"] if t["team_id"] in T}
     assert guessers == {T[0]: a2.id, T[1]: b2.id, T[2]: c2.id}, "guesser rotates"
     await post("/guesser", {"team_id": T[0], "player_id": a3.id})  # host override
     await post("/guesser", {"team_id": T[0], "player_id": b1.id}, ok=400)  # not in team
@@ -194,8 +198,11 @@ async def main():
     assert (await a1.guess(qid, "ironman"))["reason"] == "correct"
     await asyncio.sleep(2.4)
     q = await question()
-    assert q["status"] == "revealed", "time up and nothing pending -> auto reveal"
-    assert (await b1.guess(qid, "鋼鐵人"))["reason"] == "closed"
+    assert q["status"] == "active", "time up closes guessing but doesn't reveal (blue/green not done)"
+    assert (await b1.guess(qid, "鋼鐵人"))["reason"] == "time_up"
+    assert "Iron Man" not in json.dumps((await c.get("/api/state")).json(), ensure_ascii=False)
+    await post("/reveal")
+    assert (await question())["status"] == "revealed"
 
     # Delete question retracts its points.
     before = await team_scores()

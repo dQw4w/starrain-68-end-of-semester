@@ -3,6 +3,7 @@ import { ConnDot } from '../components/ConnDot'
 import { JoinQR, joinUrl, joinUrlIsLocal, TeamQR, teamJoinUrl } from '../components/JoinQR'
 import { Podium } from '../components/Podium'
 import { ScoreBar } from '../components/Scoreboard'
+import { isPodium, podiumGame, scoreView } from '../lib/scoreView'
 import { GAME_FRONTENDS } from '../games/registry'
 import { useLive } from '../lib/live'
 import { sfx } from '../lib/sfx'
@@ -29,6 +30,10 @@ export default function DisplayPage() {
   }
 
   const game = state?.active_game ? GAME_FRONTENDS[state.active_game] : undefined
+  const view = state ? scoreView(state) : null
+  const podium = isPodium(state?.active_game)
+  const podiumKey = podiumGame(state?.active_game)
+  const breakdown = view?.perGame ? state!.games.map((g) => ({ key: g.key, label: GAME_FRONTENDS[g.key]?.emoji ?? g.title })) : undefined
   return (
     <div className="flex h-full flex-col overflow-hidden bg-gradient-to-br from-slate-950 via-slate-900 to-indigo-950 p-[1.5vw]">
       {!armed && (
@@ -43,13 +48,16 @@ export default function DisplayPage() {
           <div className="text-[2.2vw] font-black leading-tight">{state?.event_title ?? '…'}</div>
           <div className="text-[1.4vw] text-slate-400">{game ? `${game.emoji} ${game.title}` : ''}</div>
         </div>
-        <div className="flex-1">{state && state.active_game !== '__podium' && <ScoreBar teams={state.teams} />}</div>
+        <div className="flex-1">{state && view && !podium && <ScoreBar teams={view.teams} breakdown={breakdown} />}</div>
       </header>
       <main className="flex flex-1 items-center justify-center overflow-hidden">
         {!state ? (
           <div className="text-[2vw] text-slate-400">連線中…</div>
-        ) : state.active_game === '__podium' ? (
-          <Podium teams={state.teams} />
+        ) : podium ? (
+          <Podium
+            teams={view!.teams}
+            title={podiumKey ? `🏆 ${GAME_FRONTENDS[podiumKey]?.title ?? podiumKey} 排名` : '🏆 最終排名'}
+          />
         ) : game ? (
           <game.DisplayView state={state} game={state.game} live={live} />
         ) : (

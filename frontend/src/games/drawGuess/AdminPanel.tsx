@@ -70,6 +70,8 @@ function QuestionCard({ q, admin, live }: { q: DGQuestion; admin: AdminState; li
     }
   }
   const pending = q.teams.filter((t) => t.status === 'pending').length
+  // Auto-reveal waits for every team: correct, out of attempts, or DQ.
+  const stillPlaying = q.teams.filter((t) => !['correct', 'out', 'dq', 'absent'].includes(t.status)).length
   return (
     <div className="card space-y-3">
       <div className="flex flex-wrap items-center gap-3">
@@ -77,6 +79,7 @@ function QuestionCard({ q, admin, live }: { q: DGQuestion; admin: AdminState; li
         <span className={`chip ${STATUS_COLOR[q.status]} text-white`}>{STATUS_LABEL[q.status]}</span>
         {q.status === 'active' && <Elapsed q={q} live={live} />}
         {pending > 0 && <span className="chip bg-amber-500 font-bold text-slate-900">{pending} 隊等待判定</span>}
+        {q.status === 'active' && stillPlaying > 0 && <span className="text-sm text-slate-400">全部隊伍結束後自動公布答案（還有 {stillPlaying} 隊）</span>}
       </div>
       <div>
         <span className="text-4xl font-black">{q.word}</span>
@@ -89,7 +92,21 @@ function QuestionCard({ q, admin, live }: { q: DGQuestion; admin: AdminState; li
           </button>
         )}
         {q.status !== 'revealed' && (
-          <button className="btn" disabled={busy} onClick={() => void act('reveal', undefined, q.status === 'ready' ? '還沒開始，確定直接公布答案？' : undefined)}>
+          <button
+            className="btn"
+            disabled={busy}
+            onClick={() =>
+              void act(
+                'reveal',
+                undefined,
+                q.status === 'ready'
+                  ? '還沒開始，確定直接公布答案？'
+                  : stillPlaying
+                    ? `還有 ${stillPlaying} 隊沒結束（沒答對、機會沒用完、也沒 DQ），確定現在公布答案？`
+                    : undefined,
+              )
+            }
+          >
             公布答案
           </button>
         )}
@@ -146,6 +163,7 @@ function TeamRow({ t, q, admin }: { t: DGTeam; q: DGQuestion; admin: AdminState 
             {t.guesser_player_id && !members.some((p) => p.id === t.guesser_player_id) && <option value={t.guesser_player_id}>{t.guesser_name}</option>}
           </select>
         </label>
+        {!t.guesser_player_id && t.status !== 'absent' && q.status !== 'revealed' && <span className="text-sm font-bold text-rose-300">⚠️ 請指定猜題者</span>}
         <span className={`font-bold ${t.status === 'correct' ? 'text-emerald-300' : t.status === 'pending' ? 'text-amber-300' : t.status === 'dq' || t.status === 'out' ? 'text-rose-300' : 'text-slate-300'}`}>
           {t.status === 'correct' ? `✔ 第 ${t.rank} 名（第 ${t.attempt_no} 次・${fmtSeconds(t.correct_after_ms)}）` : STATUS_TEXT[t.status]}
         </span>
@@ -376,7 +394,7 @@ function Settings({ cfg }: { cfg: DGConfig }) {
       </label>
       <label className="flex items-center gap-2">
         <input type="checkbox" checked={d.auto_reveal} onChange={(e) => setD({ ...d, auto_reveal: e.target.checked })} />
-        所有隊伍都結束（或時間到且沒有待判定）時自動公布答案
+        所有隊伍都結束（答對、機會用完或 DQ）時自動公布答案；時間到只會停止作答，答案由主持人公布
       </label>
       <div className="flex gap-2">
         <button className="btn btn-primary" onClick={save}>

@@ -4,6 +4,7 @@ import { ConnDot } from '../components/ConnDot'
 import { rankTeams } from '../components/Scoreboard'
 import { GAME_FRONTENDS } from '../games/registry'
 import { useLive } from '../lib/live'
+import { isPodium, podiumGame, scoreView } from '../lib/scoreView'
 import { playerToken, setPlayerToken } from '../lib/sessions'
 import type { Me, Team } from '../types'
 
@@ -68,8 +69,15 @@ export default function PlayerPage() {
 
   const state = live.state
   const game = state?.active_game ? GAME_FRONTENDS[state.active_game] : undefined
-  const ranked = state ? rankTeams(state.teams) : []
-  const rank = ranked.findIndex((t) => t.id === me.team_id) + 1
+  const view = state ? scoreView(state) : null
+  // Separate scoring in the lobby: no single ranking, show each game's score.
+  const perGame = !!view?.perGame
+  const ranked = view ? (perGame ? [...view.teams].sort((a, b) => a.sort_order - b.sort_order) : rankTeams(view.teams)) : []
+  const rank = perGame ? 0 : ranked.findIndex((t) => t.id === me.team_id) + 1
+  const mine = ranked.find((t) => t.id === me.team_id)
+  const breakdown = (t: Team) =>
+    (state?.games ?? []).map((g) => `${GAME_FRONTENDS[g.key]?.emoji ?? g.title}${t.scores_by_game[g.key] ?? 0}`).join(' ')
+  const podiumKey = podiumGame(state?.active_game)
 
   return (
     <div className="flex min-h-full flex-col" style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}>
@@ -79,16 +87,26 @@ export default function PlayerPage() {
           <div className="text-sm opacity-90">{me.team_name}</div>
         </div>
         <div className="text-right">
-          <div className="text-2xl font-black tabular-nums">{myTeam?.score ?? 0}</div>
-          {rank > 0 && <div className="text-xs opacity-90">第 {rank} 名</div>}
+          {perGame ? (
+            <div className="text-lg font-black tabular-nums">{mine ? breakdown(mine) : ''}</div>
+          ) : (
+            <div className="text-2xl font-black tabular-nums">{mine?.score ?? 0}</div>
+          )}
+          {rank > 0 && (
+            <div className="text-xs opacity-90">
+              {view?.gameKey ? `${GAME_FRONTENDS[view.gameKey]?.title ?? ''} ` : ''}第 {rank} 名
+            </div>
+          )}
         </div>
       </header>
       <main className="flex flex-1 flex-col items-center justify-center p-4">
         {!state ? (
           <div className="text-slate-400">連線中…</div>
-        ) : state.active_game === '__podium' ? (
+        ) : isPodium(state.active_game) ? (
           <div className="w-full max-w-sm space-y-2">
-            <div className="text-center text-3xl font-black">🏆 最終排名</div>
+            <div className="text-center text-3xl font-black">
+              {podiumKey ? `🏆 ${GAME_FRONTENDS[podiumKey]?.title ?? ''} 排名` : '🏆 最終排名'}
+            </div>
             {ranked.map((t, i) => (
               <div key={t.id} className={`flex items-center gap-3 rounded-xl px-4 py-3 text-white ${i === 0 ? 'text-2xl' : 'text-lg'}`} style={{ backgroundColor: t.color }}>
                 <span className="w-8 font-black">{['🥇', '🥈', '🥉'][i] ?? i + 1}</span>
@@ -112,7 +130,7 @@ export default function PlayerPage() {
           {ranked.map((t) => (
             <span key={t.id} className={t.id === me.team_id ? 'font-black' : 'text-slate-400'}>
               <span className="mr-1 inline-block h-2.5 w-2.5 rounded-full" style={{ backgroundColor: t.color }} />
-              {t.name} {t.score}
+              {t.name} {perGame ? breakdown(t) : t.score}
             </span>
           ))}
         </div>
