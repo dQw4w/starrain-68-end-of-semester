@@ -86,18 +86,29 @@ once (one per line, aliases after commas: `長頸鹿, 麒麟鹿`).
 
 1. The host picks a song in **/admin → 你唱我猜 → 控制台**: from the list,
    or 🎲 at random filtered by language, difficulty or "not played yet". The
-   singing team rotates automatically (it can be overridden, and a specific
-   singer can optionally be chosen).
+   singing team rotates automatically. Who sings is set in 規則設定 → 演唱者:
+   - **隊伍自己決定** (default): the singing team talks it over, and the singer
+     presses **我來唱** on their phone. A teammate can take over (換我唱), and
+     the singer can step back (我不唱了).
+   - **自動輪替**: the next player of the team is assigned automatically (join
+     order, preferring players whose phones are connected).
+
+   Either way the host can set or change the singer, before or during the
+   round. The singer's phone says **你是演唱者！** and has no buzz button, and
+   the server rejects any buzz from them.
 2. **▶ 開始播放並開放搶答** starts the audio on the host laptop. The stage
    headphones are plugged into that laptop. Buzzing opens on every phone at
    the same moment.
 3. The first valid buzz pauses the headphones, if 自動暫停 is on. The
    projector shows who buzzed and their team. The host presses **✔ 答對** or
    **✘ 答錯**.
-4. A wrong answer locks that team out of the question until every team has
-   been wrong once; then everyone can buzz again. Once every team has been
-   wrong `max_wrong_cycles` times (default 2), the answer is revealed
-   automatically.
+4. After a wrong answer, buzzing reopens for everyone except that team, which
+   has to wait until 15 more seconds of the *song* have played. The cooldown
+   runs on a song clock: it only runs while buzzing is open, and stands still
+   while another team's buzz is being judged. Each team gets 3 wrong answers
+   per question, then it's out. When every team (with players) is out, the
+   answer is revealed automatically. Both numbers are in 規則設定. Phones and
+   the projector show each team's ✘ count and its countdown (⏳).
 5. Reveal: the projector shows the title and artist and plays the YouTube MV,
    or the cover art plus the uploaded audio.
 6. Scoring: a flat number of points, or points per difficulty (1–5★). If the

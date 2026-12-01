@@ -5,6 +5,7 @@ import { TeamChip, teamById } from '../../components/TeamChip'
 import { useTicker, type Live } from '../../lib/live'
 import type { AdminState, Team } from '../../types'
 import type { AdminPanelProps } from '../types'
+import { cooldownLeft, hasCooldowns } from './cooldown'
 import { SongAudioPlayer, type SongAudioHandle } from './SongAudioPlayer'
 import { applyFilter, emptyFilter, FilterBar, SongLibrary, useSongs, type SongFilter } from './SongLibrary'
 import { SG, type SGAdmin, type SGConfig, type SGPublic, type SGRound, type SongRow } from './types'
@@ -128,7 +129,7 @@ function RoundCard({ round, ga, admin, live }: { round: SGRound; ga: SGAdmin; ad
 
       <SingerEditor round={round} admin={admin} />
 
-      <TeamLockRow round={round} teams={teams} />
+      <TeamLockRow round={round} teams={teams} live={live} />
 
       {round.status === 'judging' && (
         <div className="rounded-xl p-4 text-white" style={{ backgroundColor: buzzTeam?.color ?? '#475569' }}>
@@ -204,8 +205,8 @@ function OpenCountdown({ round, live }: { round: SGRound; live: Live }) {
 function SingerEditor({ round, admin }: { round: SGRound; admin: AdminState }) {
   const editable = round.status !== 'revealed'
   const teamPlayers = admin.players.filter((p) => p.team_id === round.singer_team_id)
-  const currentPlayerId = teamPlayers.find((p) => p.name === round.singer_player_name)?.id ?? ''
-  const update = (team_id: number | null, player_id: number | null) => void adminCall(`${SG}/singer`, { team_id, player_id })
+  const currentPlayerId = round.singer_player_id ?? ''
+  const update = (team_id: number | null, player_id: number | null, auto = false) => void adminCall(`${SG}/singer`, { team_id, player_id, auto })
   return (
     <div className="flex flex-wrap items-center gap-2 text-sm">
       <span className="text-slate-400">演唱隊伍</span>
@@ -213,7 +214,7 @@ function SingerEditor({ round, admin }: { round: SGRound; admin: AdminState }) {
         className="input"
         disabled={!editable}
         value={round.singer_team_id ?? ''}
-        onChange={(e) => update(e.target.value ? Number(e.target.value) : null, null)}
+        onChange={(e) => update(e.target.value ? Number(e.target.value) : null, null, true)}
       >
         <option value="">（無）</option>
         {admin.teams.map((t) => (
@@ -229,32 +230,42 @@ function SingerEditor({ round, admin }: { round: SGRound; admin: AdminState }) {
         value={currentPlayerId}
         onChange={(e) => update(round.singer_team_id, e.target.value ? Number(e.target.value) : null)}
       >
-        <option value="">（不指定）</option>
+        <option value="">{round.singer_mode === 'team' ? '（隊伍決定中）' : '（無）'}</option>
         {teamPlayers.map((p) => (
           <option key={p.id} value={p.id}>
             {p.name}
+            {p.online ? '' : '（離線）'}
           </option>
         ))}
+        {round.singer_player_id && !teamPlayers.some((p) => p.id === round.singer_player_id) && (
+          <option value={round.singer_player_id}>{round.singer_player_name}</option>
+        )}
       </select>
-      <span className="text-xs text-slate-500">演唱隊伍答對可得演唱加分</span>
+      <span className="text-xs text-slate-500">演唱者不能搶答；演唱隊伍其他人答對可得演唱加分</span>
     </div>
   )
 }
 
-function TeamLockRow({ round, teams }: { round: SGRound; teams: Team[] }) {
+function TeamLockRow({ round, teams, live }: { round: SGRound; teams: Team[]; live: Live }) {
+  useTicker(500, round.status !== 'ready' && hasCooldowns(round))
   if (round.status === 'ready') return null
   return (
     <div className="flex flex-wrap gap-2 text-sm">
       {teams.map((t) => {
         const w = round.wrong_counts[String(t.id)] ?? 0
-        const locked = round.locked_team_ids.includes(t.id)
+        const out = round.locked_team_ids.includes(t.id)
+        const cool = cooldownLeft(round, t.id, live)
         return (
-          <TeamChip key={t.id} team={t} className={locked ? 'opacity-40' : ''}>
+          <TeamChip key={t.id} team={t} className={out ? 'opacity-40' : ''}>
             {w > 0 && <span>{'✘'.repeat(w)}</span>}
-            {locked && <span className="text-xs">鎖</span>}
+            {out && <span className="text-xs">出局</span>}
+            {!out && cool > 0 && <span className="text-xs tabular-nums">⏳{cool}</span>}
           </TeamChip>
         )
       })}
+      <span className="text-xs text-slate-500">
+        每隊 {round.max_attempts} 次機會，答錯冷卻 {round.cooldown_sec} 秒
+      </span>
     </div>
   )
 }
@@ -371,13 +382,19 @@ function Picker({ admin, ga }: { admin: AdminState; ga: SGAdmin }) {
             </select>
             <span className="text-slate-400">演唱者</span>
             <select className="input" value={singerPlayer ?? ''} disabled={!singerTeam} onChange={(e) => setSingerPlayer(e.target.value ? Number(e.target.value) : null)}>
-              <option value="">（不指定）</option>
+              <option value="">
+                {ga.config.singer_mode === 'team'
+                  ? '隊伍自己決定（手機按「我來唱」）'
+                  : `自動輪替${singerTeam && ga.next_singers[String(singerTeam)] ? `（${ga.next_singers[String(singerTeam)].name}）` : ''}`}
+              </option>
               {teamPlayers.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name}
+                  {p.online ? '' : '（離線）'}
                 </option>
               ))}
             </select>
+            <span className="text-xs text-slate-500">演唱者的手機會顯示「你是演唱者」，不能搶答</span>
           </div>
           <div className="flex gap-2">
             <button className="btn btn-primary px-6 text-lg" disabled={busy} onClick={() => void go()}>
@@ -511,10 +528,17 @@ function Settings({ cfg }: { cfg: SGConfig }) {
         演唱加分（演唱者的隊伍答對時額外加）
         <input className="input" type="number" value={c.singer_bonus} onChange={(e) => set('singer_bonus', num(e.target.value))} />
       </label>
-      <label className="label w-56">
-        每隊最多答錯幾輪後公布答案
-        <input className="input" type="number" min={1} max={10} value={c.max_wrong_cycles} onChange={(e) => set('max_wrong_cycles', Math.min(10, Math.max(1, num(e.target.value))))} />
-      </label>
+      <div className="flex flex-wrap gap-4">
+        <label className="label w-56">
+          每隊每題可以答錯幾次
+          <input className="input" type="number" min={1} max={10} value={c.max_attempts} onChange={(e) => set('max_attempts', Math.min(10, Math.max(1, num(e.target.value))))} />
+        </label>
+        <label className="label w-56">
+          答錯後冷卻秒數（這段時間不能搶答）
+          <input className="input" type="number" min={0} max={600} value={c.wrong_cooldown_sec} onChange={(e) => set('wrong_cooldown_sec', Math.min(600, num(e.target.value)))} />
+        </label>
+      </div>
+      <div className="text-xs text-slate-400">答錯的隊伍冷卻期間其他隊伍可以繼續搶答；所有隊伍的機會都用完時自動公布答案。</div>
       <div className="space-y-1">
         <div className="font-bold">公布答案時投影幕播放</div>
         <div className="flex gap-2">
@@ -524,6 +548,23 @@ function Settings({ cfg }: { cfg: SGConfig }) {
           <button className={`chip ${c.reveal_media === 'cover' ? 'chip-on' : ''}`} onClick={() => set('reveal_media', 'cover')}>
             封面＋音檔（保證無廣告）
           </button>
+        </div>
+      </div>
+      <div className="space-y-1">
+        <div className="font-bold">演唱者</div>
+        <div className="flex flex-wrap gap-2">
+          <button className={`chip ${c.singer_mode === 'team' ? 'chip-on' : ''}`} onClick={() => set('singer_mode', 'team')}>
+            隊伍自己決定
+          </button>
+          <button className={`chip ${c.singer_mode === 'rotate' ? 'chip-on' : ''}`} onClick={() => set('singer_mode', 'rotate')}>
+            自動輪替
+          </button>
+        </div>
+        <div className="text-xs text-slate-400">
+          {c.singer_mode === 'team'
+            ? '輪到的隊伍自己討論誰唱，唱的人在手機按「我來唱」（隊友可以「換我唱」）。主持人也可以直接指定。'
+            : '每題自動指定演唱隊伍裡的下一位隊員（依加入順序輪流，優先選連線中的人）。主持人可以改。'}
+          演唱者的手機不能搶答。
         </div>
       </div>
       <label className="flex items-center gap-2">

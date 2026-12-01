@@ -29,11 +29,21 @@ export interface SGRound {
   status: RoundStatus
   difficulty: number | null
   singer_team_id: number | null
+  /** The singer hears the song, so their phone can't buzz. */
+  singer_player_id: number | null
   singer_player_name: string | null
+  /** 'team': the singing team picks its singer (我來唱); 'rotate': assigned automatically. */
+  singer_mode: 'team' | 'rotate'
   opens_at_ms: number | null
   wrong_counts: Record<string, number>
+  /** Teams out of attempts for this question. */
   locked_team_ids: number[]
-  max_wrong_cycles: number
+  /** Team id -> song-clock ms when that team may buzz again (after a wrong answer). */
+  cooldown_until_song: Record<string, number>
+  /** Song clock: base_ms + time since started_ms; started_ms null = frozen (a buzz is being judged). */
+  song_clock: { base_ms: number; started_ms: number | null }
+  max_attempts: number
+  cooldown_sec: number
   attempts: { team_id: number; player_name: string; correct: boolean }[]
   buzz: { player_id: number; player_name: string; team_id: number } | null
   buzz_list: BuzzEntry[]
@@ -57,9 +67,11 @@ export interface SGConfig {
   flat_points: number
   difficulty_points: Record<string, number>
   singer_bonus: number
-  max_wrong_cycles: number
+  max_attempts: number
+  wrong_cooldown_sec: number
   reveal_media: 'youtube' | 'cover'
   auto_pause_on_buzz: boolean
+  singer_mode: 'team' | 'rotate'
 }
 
 export interface SGHistoryRow {
@@ -82,6 +94,8 @@ export interface SGAdmin {
   config: SGConfig
   current_song: RevealSong | null
   next_singer_team_id: number | null
+  /** Per team id: who sings next in rotation if the host doesn't choose. */
+  next_singers: Record<string, { id: number; name: string }>
   can_undo: boolean
   song_count: number
   history: SGHistoryRow[]

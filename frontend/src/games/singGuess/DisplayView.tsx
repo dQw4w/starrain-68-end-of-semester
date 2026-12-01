@@ -6,6 +6,7 @@ import { useTicker, type Live } from '../../lib/live'
 import { sfx } from '../../lib/sfx'
 import type { Team } from '../../types'
 import type { DisplayViewProps } from '../types'
+import { cooldownLeft, hasCooldowns } from './cooldown'
 import type { RevealSong, SGPublic, SGRound } from './types'
 
 function useSoundCues(round: SGRound | null | undefined) {
@@ -38,21 +39,24 @@ function RoundTitle({ round, teams }: { round: SGRound; teams: Team[] }) {
   )
 }
 
-function TeamStatus({ round, teams }: { round: SGRound; teams: Team[] }) {
+function TeamStatus({ round, teams, live }: { round: SGRound; teams: Team[]; live: Live }) {
+  useTicker(250, hasCooldowns(round))
   return (
     <div className="flex flex-wrap justify-center gap-[1.2vw]">
       {teams.map((t) => {
         const wrong = round.wrong_counts[String(t.id)] ?? 0
-        const locked = round.locked_team_ids.includes(t.id)
+        const out = round.locked_team_ids.includes(t.id)
+        const cool = cooldownLeft(round, t.id, live)
         return (
           <div
             key={t.id}
-            className={`rounded-xl px-[1.4vw] py-[0.6vw] text-[1.8vw] font-bold text-white transition ${locked ? 'opacity-30 grayscale' : ''}`}
+            className={`rounded-xl px-[1.4vw] py-[0.6vw] text-[1.8vw] font-bold text-white transition ${out ? 'opacity-30 grayscale' : cool ? 'opacity-60' : ''}`}
             style={{ backgroundColor: t.color }}
           >
             {t.name}
             {wrong > 0 && <span className="ml-2 text-rose-200">{'✘'.repeat(wrong)}</span>}
-            {locked && <span className="ml-2 text-[1.3vw]">鎖定</span>}
+            {out && <span className="ml-2 text-[1.3vw]">出局</span>}
+            {!out && cool > 0 && <span className="ml-2 font-mono text-[1.4vw] tabular-nums">⏳{cool}</span>}
           </div>
         )
       })}
@@ -245,7 +249,7 @@ export function SingGuessDisplay({ state, game, live }: DisplayViewProps<SGPubli
       {round.status === 'open' && <OpenBanner round={round} live={live} />}
       {round.status === 'judging' && <Judging round={round} teams={teams} />}
       {round.status === 'revealed' && <Reveal round={round} teams={teams} live={live} />}
-      {(round.status === 'open' || round.status === 'judging') && <TeamStatus round={round} teams={teams} />}
+      {(round.status === 'open' || round.status === 'judging') && <TeamStatus round={round} teams={teams} live={live} />}
     </div>
   )
 }

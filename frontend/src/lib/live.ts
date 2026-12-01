@@ -41,6 +41,9 @@ export function useLive(role: Role, token: string | null, onAuthFail?: () => voi
     if (role !== 'display' && !token) return
     let stopped = false
     let retry = 0
+    // Sockets in a row that closed before delivering any snapshot. If that
+    // keeps happening, the login itself is probably the problem.
+    let emptyCloses = 0
     let pingTimer: number | undefined
     let reconnectTimer: number | undefined
     const burstTimers: number[] = []
@@ -50,16 +53,35 @@ export function useLive(role: Role, token: string | null, onAuthFail?: () => voi
       if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'ping', t0: ClockSync.localNow() }))
     }
 
+    const authFailed = () => {
+      stopped = true
+      setConnected(false)
+      authFailRef.current?.()
+    }
+
+    /** Ask over plain HTTP whether our token is still valid (401 = log out). */
+    const checkAuth = async () => {
+      if (role === 'display' || !token) return
+      try {
+        const r =
+          role === 'admin'
+            ? await fetch('/api/admin/session', { headers: { Authorization: `Bearer ${token}` } })
+            : await fetch('/api/players/me', { headers: { 'X-Player-Token': token } })
+        if (r.status === 401 && !stopped) authFailed()
+      } catch {
+        /* offline: keep retrying */
+      }
+    }
+
     const connect = () => {
       const proto = location.protocol === 'https:' ? 'wss' : 'ws'
       const qs = new URLSearchParams({ role, token: token ?? '' })
       const ws = new WebSocket(`${proto}://${location.host}/ws?${qs}`)
       wsRef.current = ws
 
+      let gotSnapshot = false
       ws.onopen = () => {
-        retry = 0
         window.clearInterval(pingTimer)
-        setConnected(true)
         for (let i = 0; i < 8; i++) burstTimers.push(window.setTimeout(ping, i * 120))
         pingTimer = window.setInterval(ping, 4000)
       }
@@ -76,6 +98,20 @@ export function useLive(role: Role, token: string | null, onAuthFail?: () => voi
           setRtt(clockRef.current.rtt)
           return
         }
+        if (msg.type === 'auth_failed') {
+          authFailed()
+          return
+        }
+        if (msg.type === 'state' || msg.type === 'admin_state') {
+          // "Connected" = data is flowing, not merely "the socket opened"
+          // (a rejected socket opens too, then closes right away).
+          if (!gotSnapshot) {
+            gotSnapshot = true
+            retry = 0
+            emptyCloses = 0
+            setConnected(true)
+          }
+        }
         if (msg.type === 'state') setState(msg.state)
         else if (msg.type === 'private') setPrivateState((p) => ({ ...p, [msg.game]: msg.state }))
         else if (msg.type === 'admin_state') {
@@ -90,9 +126,10 @@ export function useLive(role: Role, token: string | null, onAuthFail?: () => voi
         window.clearInterval(pingTimer)
         if (stopped) return
         if (ev.code === 4401) {
-          authFailRef.current?.()
+          authFailed()
           return
         }
+        if (!gotSnapshot && ++emptyCloses >= 2) void checkAuth()
         const delay = Math.min(8000, 500 * 2 ** retry++)
         reconnectTimer = window.setTimeout(connect, delay)
       }

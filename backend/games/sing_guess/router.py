@@ -220,9 +220,11 @@ class ConfigIn(BaseModel):
     flat_points: int = Field(ge=0, le=10000)
     difficulty_points: dict[str, int]
     singer_bonus: int = Field(ge=0, le=10000)
-    max_wrong_cycles: int = Field(ge=1, le=10)
+    max_attempts: int = Field(ge=1, le=10)
+    wrong_cooldown_sec: int = Field(ge=0, le=600)
     reveal_media: Literal["youtube", "cover"]
     auto_pause_on_buzz: bool
+    singer_mode: Literal["team", "rotate"] = "team"
 
 
 @admin_router.get("/config")
@@ -235,9 +237,9 @@ async def put_config(body: ConfigIn):
     dp = {str(k): int(body.difficulty_points.get(str(k), 0)) for k in range(1, 6)}
     await get_pool().execute(
         """UPDATE eos_sg_config SET scoring_mode=$1, flat_points=$2, difficulty_points=$3, singer_bonus=$4,
-               max_wrong_cycles=$5, reveal_media=$6, auto_pause_on_buzz=$7 WHERE id = 1""",
+               max_attempts=$5, reveal_media=$6, auto_pause_on_buzz=$7, singer_mode=$8, wrong_cooldown_sec=$9 WHERE id = 1""",
         body.scoring_mode, body.flat_points, dp, body.singer_bonus,
-        body.max_wrong_cycles, body.reveal_media, body.auto_pause_on_buzz,
+        body.max_attempts, body.reveal_media, body.auto_pause_on_buzz, body.singer_mode, body.wrong_cooldown_sec,
     )
     game.invalidate_config()
     await broadcast()
@@ -258,6 +260,7 @@ class JudgeIn(BaseModel):
 class SingerIn(BaseModel):
     team_id: int | None = None
     player_id: int | None = None
+    auto: bool = False  # player_id None + auto: next singer of the team in rotation
 
 
 async def _run(coro):
@@ -303,5 +306,5 @@ async def delete_round():
 
 @admin_router.post("/singer")
 async def set_singer(body: SingerIn):
-    await _run(game.set_singer(body.team_id, body.player_id))
+    await _run(game.set_singer(body.team_id, body.player_id, body.auto))
     return {"ok": True}

@@ -29,6 +29,7 @@ from loguru import logger
 from core import scores
 from core.clock import now_ms
 from core.hub import hub
+from core.rotation import next_in_rotation
 from core.state import broadcast, broadcast_soon, set_active_game
 from db import get_pool
 from games.base import GameModule
@@ -107,15 +108,7 @@ def evaluate(
     return out
 
 
-def next_guesser(members: list[dict], last_id: int | None, online: set[int]) -> dict | None:
-    """Rotate through the team (join order), starting after last time's
-    guesser, preferring someone whose phone is connected."""
-    if not members:
-        return None
-    ids = [m["id"] for m in members]
-    start = (ids.index(last_id) + 1) % len(ids) if last_id in ids else 0
-    order = members[start:] + members[:start]
-    return next((m for m in order if m["id"] in online), order[0])
+next_guesser = next_in_rotation
 
 
 class DrawGuessGame(GameModule):

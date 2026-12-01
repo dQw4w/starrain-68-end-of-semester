@@ -34,6 +34,12 @@ async def logout(token: str = Depends(require_admin)):
     return {"ok": True}
 
 
+@router.get("/session", dependencies=[Depends(require_admin)])
+async def check_session():
+    """Cheap "is my login still valid?" (the page asks when its socket keeps dropping)."""
+    return {"ok": True}
+
+
 @router.get("/state", dependencies=[Depends(require_admin)])
 async def get_admin_state():
     return await admin_state()

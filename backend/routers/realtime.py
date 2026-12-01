@@ -26,18 +26,29 @@ from games import GAMES
 router = APIRouter()
 
 
+async def _reject(ws: WebSocket) -> None:
+    """Bad/expired token. Say so in a message as well as the close code: some
+    proxies turn an immediate close into a generic 1006, and a page that never
+    sees 4401 would just reconnect forever (flapping 斷線/已連線)."""
+    try:
+        await ws.send_json({"type": "auth_failed"})
+        await ws.close(code=4401)
+    except Exception:
+        pass
+
+
 @router.websocket("/ws")
 async def websocket_endpoint(ws: WebSocket, role: str = "display", token: str = ""):
     await ws.accept()
     player = None
     if role == "admin":
         if not await is_valid_session(token):
-            await ws.close(code=4401)
+            await _reject(ws)
             return
     elif role == "player":
         player = await get_player_by_token(token)
         if player is None:
-            await ws.close(code=4401)
+            await _reject(ws)
             return
         player_version = auth.players_version
     else:

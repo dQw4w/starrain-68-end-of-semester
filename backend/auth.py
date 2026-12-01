@@ -26,11 +26,16 @@ async def delete_session(token: str) -> None:
 
 
 async def is_valid_session(token: str) -> bool:
+    """Valid = exists and not expired. Using a session extends it (sliding
+    expiry), so a laptop that stays logged in during the event never expires
+    mid-game; only one left unused for SESSION_TTL_HOURS does."""
     if not token:
         return False
     return bool(
         await get_pool().fetchval(
-            "SELECT 1 FROM eos_admin_sessions WHERE token = $1 AND expires_at > now()", token
+            """UPDATE eos_admin_sessions SET expires_at = now() + make_interval(hours => $2)
+               WHERE token = $1 AND expires_at > now() RETURNING 1""",
+            token, SESSION_TTL_HOURS,
         )
     )
 

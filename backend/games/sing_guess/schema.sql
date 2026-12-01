@@ -28,6 +28,18 @@ CREATE TABLE IF NOT EXISTS eos_sg_config (
     reveal_media TEXT NOT NULL DEFAULT 'youtube' CHECK (reveal_media IN ('youtube', 'cover')),
     auto_pause_on_buzz BOOLEAN NOT NULL DEFAULT TRUE
 );
+-- Who sings: 'team' = the singing team decides among themselves (someone
+-- presses 我來唱 on their phone, or the host sets it); 'rotate' = the next
+-- player of the team in rotation is assigned automatically.
+ALTER TABLE eos_sg_config ADD COLUMN IF NOT EXISTS singer_mode TEXT NOT NULL DEFAULT 'team'
+    CHECK (singer_mode IN ('team', 'rotate'));
+-- Wrong answers: a team that answers wrong can't buzz for
+-- wrong_cooldown_sec, and after max_attempts wrong answers it's out for the
+-- question. (Replaces the old max_wrong_cycles rule, now unused.)
+ALTER TABLE eos_sg_config ADD COLUMN IF NOT EXISTS max_attempts INT NOT NULL DEFAULT 3
+    CHECK (max_attempts BETWEEN 1 AND 10);
+ALTER TABLE eos_sg_config ADD COLUMN IF NOT EXISTS wrong_cooldown_sec INT NOT NULL DEFAULT 15
+    CHECK (wrong_cooldown_sec BETWEEN 0 AND 600);
 INSERT INTO eos_sg_config (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
 
 CREATE TABLE IF NOT EXISTS eos_sg_songs (
@@ -81,3 +93,14 @@ CREATE TABLE IF NOT EXISTS eos_sg_attempts (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_eos_sg_attempts_round ON eos_sg_attempts (round_id);
+-- When the verdict was given: server ms, and song-clock ms (see below). The
+-- wrong-answer cooldown runs on the song clock.
+ALTER TABLE eos_sg_attempts ADD COLUMN IF NOT EXISTS at_ms BIGINT;
+ALTER TABLE eos_sg_attempts ADD COLUMN IF NOT EXISTS song_ms BIGINT;
+
+-- Song clock: how much of the song has played with buzzing open. It runs
+-- while status = 'open' (from clock_started_ms) and is frozen at song_ms
+-- while a buzz is being judged, so time spent on other teams' guesses
+-- doesn't count toward anyone's cooldown.
+ALTER TABLE eos_sg_rounds ADD COLUMN IF NOT EXISTS song_ms BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE eos_sg_rounds ADD COLUMN IF NOT EXISTS clock_started_ms BIGINT;

@@ -37,7 +37,7 @@ class Player:
         try:
             async for raw in self.ws:
                 m = json.loads(raw)
-                if m["type"] == "buzz_ack":
+                if m["type"] in ("buzz_ack", "singer_ack"):
                     await self.acks.put(m)
                 elif m["type"] == "state":
                     self.state = m["state"]
@@ -77,6 +77,7 @@ async def main():
         return Player(name, d["token"], d["player"]["id"], team)
 
     a1, a2, b1, c1 = await join("Alice", T1), await join("Amy", T1), await join("Bob", T2), await join("Cat", T3)
+    cid = await join("Cid", T3)  # sings round 1; teammate Cat guesses
     dup = await c.post("/api/players", json={"name": "alice", "team_id": T2})
     assert dup.status_code == 409, "duplicate (case-insensitive) name must be rejected"
 
@@ -91,14 +92,14 @@ async def main():
 
     await c.put(f"{SG}/config", json={"scoring_mode": "difficulty", "flat_points": 10,
                                         "difficulty_points": {"1": 10, "2": 15, "3": 20, "4": 25, "5": 30},
-                                        "singer_bonus": 5, "max_wrong_cycles": 2, "reveal_media": "youtube",
-                                        "auto_pause_on_buzz": True}, headers=H)
+                                        "singer_bonus": 5, "max_attempts": 3, "wrong_cooldown_sec": 2, "reveal_media": "youtube",
+                                        "auto_pause_on_buzz": True, "singer_mode": "rotate"}, headers=H)
 
-    for p in (a1, a2, b1, c1):
+    for p in (a1, a2, b1, c1, cid):
         await p.connect()
 
-    # New round with explicit singer team = T3 (Cat's team) so the bonus applies.
-    r = await c.post(f"{SG}/round", json={"song_id": song, "singer_team_id": T3}, headers=H)
+    # New round: T3 sings (Cid on stage) so Cat's correct answer earns the singer bonus.
+    r = await c.post(f"{SG}/round", json={"song_id": song, "singer_team_id": T3, "singer_player_id": cid.id}, headers=H)
     assert r.status_code == 200, r.text
     r2 = await c.post(f"{SG}/round", json={"song_id": song}, headers=H)
     assert r2.status_code == 409, "cannot start a new round while one is active"
@@ -108,12 +109,14 @@ async def main():
     assert rnd["status"] == "ready" and rnd["song"] is None, "answer must not leak before reveal"
     assert "小幸運" not in json.dumps(st, ensure_ascii=False), "title must not leak in public state"
     rid = rnd["id"]
+    assert rnd["singer_player_id"] == cid.id and rnd["singer_player_name"] == "Cid"
 
     # Early buzz is rejected.
     opens = (await c.post(f"{SG}/start", headers=H)).json()["opens_at_ms"]
     ack = await a1.buzz(rid, now_ms())
     assert ack["reason"] == "early", ack
     await asyncio.sleep((opens - now_ms()) / 1000 + 0.05)
+    assert (await cid.buzz(rid, now_ms()))["reason"] == "singer", "the singer can't buzz"
 
     # FAIRNESS: Bob's buzz ARRIVES first but Alice TAPPED earlier (slow network) -> Alice wins.
     # Sent independently, like real phones (neither waits for the other's ack).
@@ -133,17 +136,40 @@ async def main():
     late = await c1.buzz(rid, now_ms())
     assert late["reason"] == "late" and late["late_by_ms"] > 0, late
 
-    # Alice wrong -> team1 locked, others open.
+    # Alice wrong -> team1 cools down (2s in this test); everyone else can buzz.
     j = (await c.post(f"{SG}/judge", json={"correct": False}, headers=H)).json()
     assert j["revealed"] is False
     st = (await c.get("/api/state")).json()["game"]["round"]
-    assert st["status"] == "open" and st["locked_team_ids"] == [T1], st
+    assert st["status"] == "open" and st["locked_team_ids"] == [], st
+    assert list(st["cooldown_until_song"]) == [str(T1)] and st["max_attempts"] == 3, st
     await asyncio.sleep((st["opens_at_ms"] - now_ms()) / 1000 + 0.05)
-    assert (await a2.buzz(rid, now_ms()))["reason"] == "locked"
+    assert (await a2.buzz(rid, now_ms()))["reason"] == "cooldown", "teammate of the wrong answer must wait"
+
+    def cooldown_ends_at(st, team):
+        """Server ms when the team's cooldown ends, if the song clock keeps running."""
+        until = st["cooldown_until_song"].get(str(team))
+        if until is None:
+            return 0
+        clock = st["song_clock"]
+        return (clock["started_ms"] or now_ms()) + (until - clock["base_ms"])
+
+    # The cooldown runs on the SONG clock: time spent judging other teams doesn't count.
+    assert (await b1.buzz(rid, now_ms()))["accepted"]
+    await asyncio.sleep(0.6)
+    st = (await c.get("/api/state")).json()["game"]["round"]
+    assert st["status"] == "judging" and st["song_clock"]["started_ms"] is None, "song clock frozen while judging"
+    frozen = st["song_clock"]["base_ms"]
+    await asyncio.sleep(3)  # longer than the whole 2s cooldown, in real time
+    await c.post(f"{SG}/judge", json={"correct": False}, headers=H)
+    st = (await c.get("/api/state")).json()["game"]["round"]
+    assert st["song_clock"]["base_ms"] == frozen, "judging time isn't song time"
+    assert str(T1) in st["cooldown_until_song"], "T1 still cooling: only ~1.2s of song has played since its wrong answer"
+    assert st["cooldown_until_song"][str(T1)] - frozen > 500, st
 
     async def buzz_and_judge(p, correct):
         st = (await c.get("/api/state")).json()["game"]["round"]
-        await asyncio.sleep(max(0, (st["opens_at_ms"] - now_ms()) / 1000 + 0.05))
+        wait_until = max(st["opens_at_ms"], cooldown_ends_at(st, p.team_id))
+        await asyncio.sleep(max(0, (wait_until - now_ms()) / 1000 + 0.05))
         a = await p.buzz(rid, now_ms())
         assert a["accepted"], (p.name, a)
         await asyncio.sleep(0.6)
@@ -151,16 +177,18 @@ async def main():
         assert st["buzz"]["player_name"] == p.name, st
         return (await c.post(f"{SG}/judge", json={"correct": correct}, headers=H)).json()
 
-    await buzz_and_judge(b1, False)
-    st = (await c.get("/api/state")).json()["game"]["round"]
-    assert sorted(st["locked_team_ids"]) == sorted([T1, T2])
     await buzz_and_judge(c1, False)
+    await buzz_and_judge(a2, False)  # T1's cooldown is over -> may buzz again (2nd wrong)
+    await buzz_and_judge(a1, False)  # T1's 3rd wrong -> out
     st = (await c.get("/api/state")).json()["game"]["round"]
-    assert st["locked_team_ids"] == [], "everyone wrong once -> all unlocked again"
-    await buzz_and_judge(a2, False)
+    assert st["locked_team_ids"] == [T1] and st["wrong_counts"][str(T1)] == 3, st
+    await asyncio.sleep(2.1)
+    assert (await a2.buzz(rid, now_ms()))["reason"] == "out", "3 wrong answers -> out for this question"
     await buzz_and_judge(b1, False)
-    j = await buzz_and_judge(c1, False)
-    assert j["revealed"] is True, "all teams wrong twice -> auto reveal"
+    await buzz_and_judge(c1, False)
+    await buzz_and_judge(b1, False)  # T2 out
+    j = await buzz_and_judge(c1, False)  # T3 out -> every team out
+    assert j["revealed"] is True, "all teams out of attempts -> auto reveal"
     st = (await c.get("/api/state")).json()["game"]["round"]
     assert st["status"] == "revealed" and st["result"]["reason"] == "exhausted"
     assert st["song"]["title"] == "小幸運" and st["song"]["media"] == "youtube"
@@ -192,9 +220,54 @@ async def main():
     await c.post(f"{SG}/round", json={"song_id": song2}, headers=H)
     st = (await c.get("/api/state")).json()["game"]["round"]
     assert st["singer_team_id"] == T1 and st["number"] == 2
+    assert st["singer_player_id"] == a1.id, "singer picked automatically: T1's first player"
+    # Host changes the team -> that team's next singer; then picks someone specific.
+    assert (await c.post(f"{SG}/singer", json={"team_id": T2, "auto": True}, headers=H)).status_code == 200
+    assert (await c.get("/api/state")).json()["game"]["round"]["singer_player_id"] == b1.id
+    assert (await c.post(f"{SG}/singer", json={"team_id": T1, "player_id": a2.id}, headers=H)).status_code == 200
+    assert (await c.post(f"{SG}/singer", json={"team_id": T1, "player_id": b1.id}, headers=H)).status_code == 400
+    assert (await c.get("/api/state")).json()["game"]["round"]["singer_player_id"] == a2.id
     await c.post(f"{SG}/reveal", headers=H)
+    nxt = (await c.get("/api/admin/state", headers=H)).json()["games_admin"]["sing_guess"]["next_singers"]
+    assert nxt[str(T1)]["id"] == a1.id and nxt[str(T3)]["id"] == c1.id, "rotation continues after the last singer"
+
     st = (await c.get("/api/state")).json()["game"]["round"]
     assert st["result"]["reason"] == "skipped" and st["song"]["media"] == "cover"
+
+    # "team" singer mode: nobody assigned; the singing team claims it on their phones.
+    cfg = (await c.get(f"{SG}/config", headers=H)).json()
+    await c.put(f"{SG}/config", json={**{k: cfg[k] for k in ("scoring_mode", "flat_points", "difficulty_points", "singer_bonus",
+                                                             "max_attempts", "wrong_cooldown_sec", "reveal_media", "auto_pause_on_buzz")},
+                                      "singer_mode": "team"}, headers=H)
+    song3 = (await c.post(f"{SG}/songs", json={"title": "Song3", "difficulty": 1}, headers=H)).json()["id"]
+    await c.post(f"{SG}/round", json={"song_id": song3, "singer_team_id": T1}, headers=H)
+    st = (await c.get("/api/state")).json()["game"]["round"]
+    assert st["singer_player_id"] is None and st["singer_mode"] == "team", "team mode: nobody assigned"
+    rid3 = st["id"]
+
+    async def singer_action(p, action):
+        await p.ws.send(json.dumps({"type": "game", "game": "sing_guess", "action": action, "round_id": rid3}))
+        return await asyncio.wait_for(p.acks.get(), 3)
+
+    assert (await singer_action(b1, "claim_singer"))["reason"] == "not_singer_team"
+    assert (await singer_action(a2, "claim_singer"))["ok"]
+    await asyncio.sleep(0.3)
+    assert (await c.get("/api/state")).json()["game"]["round"]["singer_player_id"] == a2.id
+    assert (await singer_action(a1, "claim_singer"))["ok"], "a teammate can take over (換我唱)"
+    await asyncio.sleep(0.3)
+    assert (await c.get("/api/state")).json()["game"]["round"]["singer_player_id"] == a1.id
+    assert (await singer_action(a2, "release_singer"))["reason"] == "not_singer"
+    opens3 = (await c.post(f"{SG}/start", headers=H)).json()["opens_at_ms"]
+    await asyncio.sleep((opens3 - now_ms()) / 1000 + 0.05)
+    assert (await a1.buzz(rid3, now_ms()))["reason"] == "singer", "whoever claimed can't buzz"
+    assert (await singer_action(a1, "release_singer"))["ok"]
+    await asyncio.sleep(0.3)
+    assert (await c.get("/api/state")).json()["game"]["round"]["singer_player_id"] is None
+    await c.post(f"{SG}/reveal", headers=H)
+    await c.put(f"{SG}/config", json={**{k: cfg[k] for k in ("scoring_mode", "flat_points", "difficulty_points", "singer_bonus",
+                                                             "max_attempts", "wrong_cooldown_sec", "reveal_media", "auto_pause_on_buzz")},
+                                      "singer_mode": "rotate"}, headers=H)
+    assert (await singer_action(a1, "claim_singer"))["reason"] in ("rotate", "closed")
 
     # Player removal kicks the socket.
     await c.delete(f"/api/admin/players/{a2.id}", headers=H)
