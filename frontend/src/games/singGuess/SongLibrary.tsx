@@ -218,7 +218,7 @@ function ImportExport({ onDone }: { onDone: () => void }) {
     <div className="card space-y-2 text-sm">
       <div className="text-slate-300">
         匯出：下載題庫 JSON 備份（不含音檔本身）。匯入：貼上 JSON 陣列，每筆至少要有 <code>title</code>，可選{' '}
-        <code>artist, language, difficulty, youtube, video_start_sec, audio_start_sec, cover_url, notes</code>。音檔需在匯入後逐首上傳。
+        <code>artist, language, difficulty, youtube, video_start_sec, audio_start_sec, reveal_start_sec, cover_url, notes</code>。音檔需在匯入後逐首上傳。
       </div>
       <button className="btn" onClick={() => void doExport()}>
         ⬇ 匯出 JSON
@@ -244,6 +244,7 @@ interface Draft {
   youtube: string
   video_start: string
   audio_start: string
+  reveal_start: string
   cover_url: string
   notes: string
 }
@@ -251,7 +252,7 @@ interface Draft {
 function SongEditor({ songId, languages, onClose }: { songId: number | null; languages: string[]; onClose: () => void }) {
   const [id, setId] = useState<number | null>(songId)
   const [song, setSong] = useState<RevealSong | null>(null)
-  const [d, setD] = useState<Draft>({ title: '', artist: '', language: '', difficulty: 3, youtube: '', video_start: '0', audio_start: '0', cover_url: '', notes: '' })
+  const [d, setD] = useState<Draft>({ title: '', artist: '', language: '', difficulty: 3, youtube: '', video_start: '0', audio_start: '0', reveal_start: '', cover_url: '', notes: '' })
   const [saving, setSaving] = useState(false)
   const [uploading, setUploading] = useState(false)
   const [fetchingYt, setFetchingYt] = useState(false)
@@ -270,6 +271,7 @@ function SongEditor({ songId, languages, onClose }: { songId: number | null; lan
       youtube: s.youtube_id ? `https://youtu.be/${s.youtube_id}` : '',
       video_start: formatTime(s.video_start_sec),
       audio_start: formatTime(s.audio_start_sec),
+      reveal_start: s.reveal_start_sec == null ? '' : formatTime(s.reveal_start_sec),
       cover_url: s.cover_url && !s.cover_url.includes('ytimg.com') ? s.cover_url : '',
       notes: s.notes,
     })
@@ -287,8 +289,9 @@ function SongEditor({ songId, languages, onClose }: { songId: number | null; lan
   const save = async (close: boolean) => {
     const vs = parseTime(d.video_start)
     const as = parseTime(d.audio_start)
+    const rs = d.reveal_start.trim() ? parseTime(d.reveal_start) : null
     if (!d.title.trim()) return alert('請輸入歌名')
-    if (vs === null || as === null) return alert('時間格式錯誤（例如 1:23 或 83）')
+    if (vs === null || as === null || (d.reveal_start.trim() && rs === null)) return alert('時間格式錯誤（例如 1:23 或 83）')
     const body = {
       title: d.title,
       artist: d.artist,
@@ -297,6 +300,7 @@ function SongEditor({ songId, languages, onClose }: { songId: number | null; lan
       youtube: d.youtube || null,
       video_start_sec: vs,
       audio_start_sec: as,
+      reveal_start_sec: rs,
       cover_url: d.cover_url || null,
       notes: d.notes,
     }
@@ -395,8 +399,12 @@ function SongEditor({ songId, languages, onClose }: { songId: number | null; lan
             <input className="input" placeholder="https://www.youtube.com/watch?v=..." value={d.youtube} onChange={(e) => set('youtube', e.target.value)} />
           </label>
           <label className="label">
-            YouTube 起始時間
+            YouTube 起始時間（猜歌時，建議主歌前約 5 秒內）
             <input className="input" placeholder="0:15" value={d.video_start} onChange={(e) => set('video_start', e.target.value)} />
+          </label>
+          <label className="label">
+            公布答案時開始播放的秒數（例如副歌；空白 = 同猜歌起點）
+            <input className="input" placeholder="1:02" value={d.reveal_start} onChange={(e) => set('reveal_start', e.target.value)} />
           </label>
           <label className="label">
             封面圖片網址（選填，預設用 YouTube 縮圖）
@@ -414,7 +422,7 @@ function SongEditor({ songId, languages, onClose }: { songId: number | null; lan
             <div className="aspect-video w-full max-w-sm overflow-hidden rounded bg-black">
               <YouTubePlayer ref={yt} videoId={ytId} start={song?.video_start_sec ?? 0} controls className="h-full w-full" />
             </div>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <button
                 className="btn"
                 onClick={() => {
@@ -427,6 +435,19 @@ function SongEditor({ songId, languages, onClose }: { songId: number | null; lan
               </button>
               <button className="btn" onClick={() => set('video_start', formatTime(Math.round((yt.current?.time() ?? 0) * 10) / 10))}>
                 ⏱ 設為目前位置
+              </button>
+              <button
+                className="btn"
+                onClick={() => {
+                  const t = parseTime(d.reveal_start) ?? parseTime(d.video_start) ?? 0
+                  yt.current?.seek(t)
+                  yt.current?.play()
+                }}
+              >
+                ▶ 從公布答案起點播放
+              </button>
+              <button className="btn" onClick={() => set('reveal_start', formatTime(Math.round((yt.current?.time() ?? 0) * 10) / 10))}>
+                ⏱ 設為公布答案起點
               </button>
             </div>
           </div>
@@ -471,6 +492,9 @@ function SongEditor({ songId, languages, onClose }: { songId: number | null; lan
                     </button>
                     <button className="btn self-end" onClick={() => audio.current && set('audio_start', formatTime(Math.round(audio.current.currentTime * 10) / 10))}>
                       ⏱ 設為目前位置
+                    </button>
+                    <button className="btn self-end" onClick={() => audio.current && set('reveal_start', formatTime(Math.round(audio.current.currentTime * 10) / 10))}>
+                      ⏱ 設為公布答案起點
                     </button>
                   </>
                 )}

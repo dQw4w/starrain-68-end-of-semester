@@ -65,7 +65,7 @@ export default function DisplayPage() {
         )}
       </main>
       <footer className="flex justify-between pt-2 text-slate-500">
-        <ConnDot connected={live.connected} />
+        <ConnDot live={live} />
         <span className="text-[1vw]">加入遊戲：{joinUrl(state?.join_url).replace(/^https?:\/\//, '')}</span>
       </footer>
     </div>

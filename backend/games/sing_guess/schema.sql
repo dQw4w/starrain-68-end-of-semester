@@ -61,6 +61,9 @@ CREATE TABLE IF NOT EXISTS eos_sg_songs (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- Where the projector starts playing on reveal (e.g. straight to the
+-- chorus). NULL = same start point as during guessing.
+ALTER TABLE eos_sg_songs ADD COLUMN IF NOT EXISTS reveal_start_sec REAL CHECK (reveal_start_sec >= 0);
 
 CREATE TABLE IF NOT EXISTS eos_sg_rounds (
     id SERIAL PRIMARY KEY,

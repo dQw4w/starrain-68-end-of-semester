@@ -18,6 +18,10 @@ export interface Live {
   subscribe: (fn: Listener) => () => void
   /** Bumps every second-ish ping so UIs can show latency. */
   rtt: number
+  /** Connection attempts in a row that failed since data last flowed. */
+  failures: number
+  /** Drop the current attempt/back-off and connect right now (keeps the login). */
+  reconnect: () => void
 }
 
 /**
@@ -31,6 +35,8 @@ export function useLive(role: Role, token: string | null, onAuthFail?: () => voi
   const [adminState, setAdminState] = useState<AdminState | null>(null)
   const [privateState, setPrivateState] = useState<Record<string, any>>({})
   const [rtt, setRtt] = useState(NaN)
+  const [failures, setFailures] = useState(0)
+  const reconnectRef = useRef<() => void>(() => {})
   const clockRef = useRef(new ClockSync())
   const wsRef = useRef<WebSocket | null>(null)
   const listeners = useRef(new Set<Listener>())
@@ -109,6 +115,7 @@ export function useLive(role: Role, token: string | null, onAuthFail?: () => voi
             gotSnapshot = true
             retry = 0
             emptyCloses = 0
+            setFailures(0)
             setConnected(true)
           }
         }
@@ -130,11 +137,21 @@ export function useLive(role: Role, token: string | null, onAuthFail?: () => voi
           return
         }
         if (!gotSnapshot && ++emptyCloses >= 2) void checkAuth()
+        setFailures((n) => n + 1)
         const delay = Math.min(8000, 500 * 2 ** retry++)
         reconnectTimer = window.setTimeout(connect, delay)
       }
     }
     connect()
+
+    reconnectRef.current = () => {
+      if (stopped) return
+      window.clearTimeout(reconnectTimer)
+      retry = 0
+      const old = wsRef.current
+      connect() // the new socket supersedes the old one, whose onclose is then ignored
+      old?.close()
+    }
 
     // Phones suspend sockets in the background; reconnect immediately on return.
     const onVisible = () => {
@@ -171,7 +188,9 @@ export function useLive(role: Role, token: string | null, onAuthFail?: () => voi
     }
   }, [])
 
-  return { connected, state, adminState, privateState, clock: clockRef.current, send, subscribe, rtt }
+  const reconnect = useCallback(() => reconnectRef.current(), [])
+
+  return { connected, state, adminState, privateState, clock: clockRef.current, send, subscribe, rtt, failures, reconnect }
 }
 
 /** Re-render on an interval (for countdowns). */

@@ -55,7 +55,7 @@ function AdminShell({ token }: { token: string }) {
     <div className="mx-auto max-w-6xl space-y-4 p-4">
       <header className="flex flex-wrap items-center gap-3">
         <h1 className="text-xl font-black">🎛 {admin?.event_title ?? '主持人'}</h1>
-        <ConnDot connected={live.connected} />
+        <ConnDot live={live} />
         <nav className="flex flex-wrap gap-1">
           <button className={`tab ${tab === 'overview' ? 'tab-on' : ''}`} onClick={() => setTab('overview')}>
             總覽 / 比分

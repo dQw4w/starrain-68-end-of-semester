@@ -110,7 +110,10 @@ once (one per line, aliases after commas: `長頸鹿, 麒麟鹿`).
    answer is revealed automatically. Both numbers are in 規則設定. Phones and
    the projector show each team's ✘ count and its countdown (⏳).
 5. Reveal: the projector shows the title and artist and plays the YouTube MV,
-   or the cover art plus the uploaded audio.
+   or the cover art plus the uploaded audio. Each song has two start points
+   in the song editor: the guessing start (起始時間, e.g. up to ~5 s before
+   the first verse) and **公布答案時開始播放的秒數** (e.g. the chorus). Leave
+   the second one blank to reuse the guessing start.
 6. Scoring: a flat number of points, or points per difficulty (1–5★). If the
    singer's own team guesses right, it also gets the 演唱加分 bonus. Every
    number is set in **規則設定**.

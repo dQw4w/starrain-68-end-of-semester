@@ -135,7 +135,7 @@ export default function PlayerPage() {
           ))}
         </div>
         <div className="flex items-center justify-between">
-          <ConnDot connected={live.connected} rtt={live.rtt} />
+          <ConnDot live={live} showRtt />
           <button
             className="text-xs text-slate-500 underline"
             onClick={async () => {

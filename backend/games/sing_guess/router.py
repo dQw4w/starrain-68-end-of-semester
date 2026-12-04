@@ -28,6 +28,8 @@ class SongIn(BaseModel):
     youtube: str | None = None  # URL or 11-char id
     video_start_sec: float = Field(default=0, ge=0)
     audio_start_sec: float = Field(default=0, ge=0)
+    # 公布答案時開始播放的秒數; None = same as the guessing start point.
+    reveal_start_sec: float | None = Field(default=None, ge=0)
     cover_url: str | None = None
     notes: str = ""
 
@@ -39,12 +41,13 @@ def _song_values(body: SongIn) -> tuple:
     return (
         body.title.strip(), body.artist.strip(), body.language.strip(), body.difficulty, yid,
         body.video_start_sec, body.audio_start_sec, (body.cover_url or "").strip() or None, body.notes,
+        body.reveal_start_sec,
     )
 
 
 _SONG_LIST_SQL = """
     SELECT s.id, s.title, s.artist, s.language, s.difficulty, s.youtube_id, s.video_start_sec,
-           s.audio_path IS NOT NULL AS has_audio, s.audio_start_sec, s.cover_url, s.notes,
+           s.audio_path IS NOT NULL AS has_audio, s.audio_start_sec, s.reveal_start_sec, s.cover_url, s.notes,
            (SELECT count(*) FROM eos_sg_rounds r WHERE r.song_id = s.id)::int AS times_played
     FROM eos_sg_songs s
 """
@@ -60,8 +63,8 @@ async def list_songs():
 async def create_song(body: SongIn):
     song_id = await get_pool().fetchval(
         """INSERT INTO eos_sg_songs (title, artist, language, difficulty, youtube_id, video_start_sec,
-               audio_start_sec, cover_url, notes)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id""",
+               audio_start_sec, cover_url, notes, reveal_start_sec)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id""",
         *_song_values(body),
     )
     await broadcast()
@@ -72,7 +75,7 @@ async def create_song(body: SongIn):
 async def update_song(song_id: int, body: SongIn):
     result = await get_pool().execute(
         """UPDATE eos_sg_songs SET title=$2, artist=$3, language=$4, difficulty=$5, youtube_id=$6,
-               video_start_sec=$7, audio_start_sec=$8, cover_url=$9, notes=$10, updated_at=now()
+               video_start_sec=$7, audio_start_sec=$8, cover_url=$9, notes=$10, reveal_start_sec=$11, updated_at=now()
            WHERE id = $1""",
         song_id, *_song_values(body),
     )
@@ -193,7 +196,7 @@ async def export_songs():
     """Library backup (metadata only — audio files stay in storage)."""
     rows = await get_pool().fetch(
         """SELECT title, artist, language, difficulty, youtube_id, video_start_sec, audio_start_sec,
-                  cover_url, notes FROM eos_sg_songs ORDER BY id"""
+                  reveal_start_sec, cover_url, notes FROM eos_sg_songs ORDER BY id"""
     )
     return [dict(r) for r in rows]
 
@@ -206,8 +209,8 @@ async def import_songs(songs: list[ImportSong]):
                 s.youtube = s.youtube_id
             await conn.execute(
                 """INSERT INTO eos_sg_songs (title, artist, language, difficulty, youtube_id, video_start_sec,
-                       audio_start_sec, cover_url, notes)
-                   VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)""",
+                       audio_start_sec, cover_url, notes, reveal_start_sec)
+                   VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)""",
                 *_song_values(s),
             )
     await broadcast()
