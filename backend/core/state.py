@@ -116,6 +116,7 @@ _dirty = False
 # Last public snapshot sent, and a counter bumped by push_patch(): a snapshot
 # whose build started before a patch is stale and must not be sent after it.
 _last_public: dict | None = None
+_last_admin: dict | None = None  # = public snapshot + admin-only fields
 _generation = 0
 
 
@@ -124,7 +125,7 @@ async def send_patch(patch: Callable[[dict], bool | None]) -> None:
     to a copy of the last public snapshot and send it right away — no database
     round trips. `patch` returns False to skip. Follow up with
     broadcast(invalidate=True) once the change is committed."""
-    global _last_public, _generation
+    global _last_public, _last_admin, _generation
     if _last_public is None:
         return
     pub = copy.deepcopy(_last_public)
@@ -133,7 +134,19 @@ async def send_patch(patch: Callable[[dict], bool | None]) -> None:
     pub["server_ms"] = now_ms()
     _generation += 1
     _last_public = pub
+    # The admin snapshot embeds the public one: the same patch applies, so
+    # the host's screen moves together with the projector.
+    adm = None
+    if _last_admin is not None:
+        adm = copy.deepcopy(_last_admin)
+        if patch(adm) is False:
+            adm = None
+        else:
+            adm["server_ms"] = pub["server_ms"]
+            _last_admin = adm
     await hub.to_public({"type": "state", "state": pub})
+    if adm is not None:
+        await hub.to_admins({"type": "admin_state", "state": adm})
 
 
 _tasks: set[asyncio.Task] = set()
@@ -171,7 +184,7 @@ async def broadcast(invalidate: bool = False) -> None:
     flight coalesce into a single follow-up broadcast, and snapshots are
     never sent out of order. invalidate=True: anything being built right now
     may predate the caller's change (and a patch already sent), so drop it."""
-    global _dirty, _last_public, _generation
+    global _dirty, _last_public, _last_admin, _generation
     _dirty = True
     if invalidate:
         _generation += 1
@@ -192,7 +205,12 @@ async def broadcast(invalidate: bool = False) -> None:
                 _last_public = pub
                 await hub.to_public({"type": "state", "state": pub})
                 await send_private(pub["active_game"])
-                await hub.to_admins({"type": "admin_state", "state": await adm_task})
+                adm = await adm_task
+                if gen != _generation:  # a patch went out meanwhile: don't send older data after it
+                    _dirty = True
+                    continue
+                _last_admin = adm
+                await hub.to_admins({"type": "admin_state", "state": adm})
             except Exception:
                 logger.exception("broadcast failed")
 

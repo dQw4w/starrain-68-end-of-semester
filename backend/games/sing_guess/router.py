@@ -67,6 +67,7 @@ async def create_song(body: SongIn):
            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id""",
         *_song_values(body),
     )
+    game.invalidate_songs()
     await broadcast()
     return {"id": song_id}
 
@@ -81,6 +82,7 @@ async def update_song(song_id: int, body: SongIn):
     )
     if result.endswith(" 0"):
         raise HTTPException(404, "找不到歌曲")
+    game.invalidate_songs()
     await broadcast()
     return {"ok": True}
 
@@ -90,6 +92,7 @@ async def delete_song(song_id: int):
     path = await get_pool().fetchval("DELETE FROM eos_sg_songs WHERE id = $1 RETURNING audio_path", song_id)
     if path:
         await storage.delete(path)
+    game.invalidate_songs()
     await broadcast()
     return {"ok": True}
 
@@ -123,6 +126,7 @@ async def _store_audio(song_id: int, data: bytes, filename: str, ctype: str, old
     )
     if old_path:
         await storage.delete(old_path)
+    game.invalidate_songs()
     await broadcast()
     return {"ok": True, "audio_url": await storage.url(path), "size": len(data)}
 
@@ -152,6 +156,7 @@ async def delete_audio(song_id: int):
     )
     if path:
         await storage.delete(path)
+    game.invalidate_songs()
     await broadcast()
     return {"ok": True}
 
@@ -213,6 +218,7 @@ async def import_songs(songs: list[ImportSong]):
                    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)""",
                 *_song_values(s),
             )
+    game.invalidate_songs()
     await broadcast()
     return {"imported": len(songs)}
 
@@ -250,6 +256,7 @@ async def put_config(body: ConfigIn):
         body.max_attempts, body.reveal_media, body.auto_pause_on_buzz, body.singer_mode, body.wrong_cooldown_sec,
     )
     game.invalidate_config()
+    game.invalidate_songs()
     await broadcast()
     return {"ok": True}
 

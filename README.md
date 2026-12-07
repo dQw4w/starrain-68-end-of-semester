@@ -247,6 +247,23 @@ BASE_URL=http://localhost:8000 .venv/bin/python scripts/e2e_sing_guess.py
 BASE_URL=http://localhost:8000 .venv/bin/python scripts/e2e_draw_guess.py
 ```
 
+Load test (safe on the deployment when no game is running; it removes
+everything it creates). 30 players (10 per team) join, connect like phones,
+and nearly everyone presses 搶答 at once, for a few questions, plus a
+reconnect storm. It reports latencies, fairness, errors, and whether each
+screen's instant update matched the stored state:
+
+```bash
+BASE_URL=https://….onrender.com ADMIN_PIN=… .venv/bin/python scripts/load_test.py
+# optional: ROUNDS=3 PER_TEAM=10 SPREAD_MS=80 HOST_DELAY=1.0
+```
+
+Why it's fast with a remote database (~150 ms per query from Render to
+Supabase): 你唱我猜 keeps the current question in memory (refreshed after
+every change, under the game lock), so a buzz needs no query, and 開始 / 答對 /
+答錯 update every screen first and write to the database after. Admin
+sessions are re-checked in the database at most every 5 minutes.
+
 Docker, the same image as production:
 
 ```bash
@@ -328,5 +345,5 @@ frontend/src/
   lib/         live.ts (socket + snapshots) · clock.ts (clock sync) · sfx.ts · youtube.ts
   components/  BuzzButton · Scoreboard · Podium · YouTubePlayer · JoinQR …
   games/       registry.tsx · types.ts · drawGuess/ · singGuess/
-scripts/e2e_draw_guess.py · e2e_sing_guess.py
+scripts/e2e_draw_guess.py · e2e_sing_guess.py · load_test.py
 ```

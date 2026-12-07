@@ -1,5 +1,6 @@
 import hmac
 import secrets
+import time
 from datetime import datetime, timedelta, timezone
 
 from fastapi import Header, HTTPException
@@ -21,7 +22,18 @@ async def create_session() -> str:
     return token
 
 
+# token -> monotonic time it was last confirmed in the database. Every admin
+# request checks its session; with a remote database that check alone costs a
+# round trip (~150 ms) before the request even starts. Single process: a
+# session confirmed recently is trusted without asking again, and logging out
+# drops it here too. The database check (which also slides the expiry) runs
+# at most every _RECHECK_SECONDS per session.
+_confirmed: dict[str, float] = {}
+_RECHECK_SECONDS = 300
+
+
 async def delete_session(token: str) -> None:
+    _confirmed.pop(token, None)
     await get_pool().execute("DELETE FROM eos_admin_sessions WHERE token = $1", token)
 
 
@@ -31,13 +43,21 @@ async def is_valid_session(token: str) -> bool:
     mid-game; only one left unused for SESSION_TTL_HOURS does."""
     if not token:
         return False
-    return bool(
+    seen = _confirmed.get(token)
+    if seen is not None and time.monotonic() - seen < _RECHECK_SECONDS:
+        return True
+    ok = bool(
         await get_pool().fetchval(
             """UPDATE eos_admin_sessions SET expires_at = now() + make_interval(hours => $2)
                WHERE token = $1 AND expires_at > now() RETURNING 1""",
             token, SESSION_TTL_HOURS,
         )
     )
+    if ok:
+        _confirmed[token] = time.monotonic()
+    else:
+        _confirmed.pop(token, None)
+    return ok
 
 
 def _bearer(authorization: str) -> str:

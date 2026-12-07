@@ -21,15 +21,23 @@ buzz as soon as buzzing reopens. After
 (with players) is out, the answer is revealed automatically.
 
 All mutations happen under one asyncio.Lock (single process), so buzz
-handling and admin judgements can't interleave.
+handling and admin judgements can't interleave. Because of that, the data
+buzzes and verdicts work from (current round, its attempts, the song, the
+teams) can be cached in memory: every mutation drops the cache when it
+releases the lock and a background task reloads it right away. With a remote
+database (~150 ms per query) this is what keeps a burst of 30 buzzes and the
+host's 開始 / 答對 / 答錯 fast: the outcome is decided from memory, sent to
+every screen at once, and only then written.
 """
 import asyncio
+import contextlib
 import re
 from pathlib import Path
 
 import asyncpg
 from loguru import logger
 
+import auth
 from config import BUZZ_OPEN_DELAY_MS, BUZZ_WINDOW_MS
 from core import scores
 from core.buzzer import Buzz, BuzzCollector, normalize_buzz_ts
@@ -101,6 +109,9 @@ def points_for(cfg: dict, difficulty: int) -> int:
     return int((cfg["difficulty_points"] or {}).get(str(difficulty), 0))
 
 
+_UNSET = object()
+
+
 class GameError(Exception):
     def __init__(self, status: int, message: str):
         super().__init__(message)
@@ -123,6 +134,81 @@ class SingGuessGame(GameModule):
         self.winner_ts: int | None = None
         # Rules only change through PUT /config (single instance): cache them.
         self._config: dict | None = None
+        # Cache (see module doc): latest round row, (round id, its attempts),
+        # songs by id, and (players_version, team ids with players).
+        self._round_cache: object = _UNSET
+        # Deleting a player/team nulls ids in the round row (FK SET NULL):
+        # reload the row when players/teams changed.
+        self._round_version = -1
+        self._attempts_cache: tuple[int, list] | None = None
+        self._songs: dict[int, asyncpg.Record | None] = {}
+        self._team_ids_cache: tuple[int, list[int]] | None = None
+        self._warm_tasks: set[asyncio.Task] = set()
+
+    def _dirty(self) -> None:
+        self._round_cache = _UNSET
+        self._attempts_cache = None
+
+    def invalidate_songs(self) -> None:
+        self._songs.clear()
+
+    def _warm_soon(self) -> None:
+        try:
+            t = asyncio.get_running_loop().create_task(self._warm())
+        except RuntimeError:
+            return
+        self._warm_tasks.add(t)
+        t.add_done_callback(self._warm_tasks.discard)
+
+    async def _warm(self) -> None:
+        """Reload the cache in the background after a change, so the next
+        buzz or verdict finds it ready."""
+        try:
+            async with self.lock:
+                r = await self._cached_round()
+                if r is not None:
+                    await asyncio.gather(self._cached_attempts(r["id"]), self._song(r["song_id"]), self._cached_team_ids())
+        except Exception:
+            logger.exception("sing_guess cache warm-up failed")
+
+    def _round_stale(self) -> bool:
+        return self._round_cache is _UNSET or self._round_version != auth.players_version
+
+    async def _cached_round(self):
+        if self._round_stale():
+            version = auth.players_version
+            self._round_cache = await self.current_round()
+            self._round_version = version
+        return self._round_cache
+
+    async def _cached_attempts(self, round_id: int) -> list:
+        if self._attempts_cache is None or self._attempts_cache[0] != round_id:
+            self._attempts_cache = (round_id, list(await self._attempts(get_pool(), round_id)))
+        return self._attempts_cache[1]
+
+    async def _song(self, song_id: int | None):
+        if song_id is None:
+            return None
+        if song_id not in self._songs:
+            self._songs[song_id] = await get_pool().fetchrow("SELECT * FROM eos_sg_songs WHERE id = $1", song_id)
+        return self._songs[song_id]
+
+    async def _cached_team_ids(self) -> list[int]:
+        version = auth.players_version  # bumped on every player/team change
+        if self._team_ids_cache is None or self._team_ids_cache[0] != version:
+            self._team_ids_cache = (version, await self._team_ids(get_pool()))
+        return self._team_ids_cache[1]
+
+    @contextlib.asynccontextmanager
+    async def _writing(self):
+        """The lock, for anything that may change rounds or attempts: the
+        buzz-check cache is dropped on the way out (also on errors)."""
+        async with self.lock:
+            try:
+                yield
+            finally:
+                self._dirty()
+                self._warm_soon()
 
     # ------------------------------------------------------------------ reads
     async def config(self, conn=None) -> dict:
@@ -365,13 +451,22 @@ class SingGuessGame(GameModule):
                     "accepted": accepted, "reason": reason, **extra}
 
         async with self.lock:
-            pool = get_pool()
-            # Everything the checks need, in one concurrent batch: the latest
-            # round, the teams, and the wrong answers of the round being buzzed.
-            cfg, r, team_ids, attempts = await asyncio.gather(
-                self.config(), self.current_round(), self._team_ids(pool),
-                self._attempts(pool, round_id) if isinstance(round_id, int) else asyncio.sleep(0, []),
-            )
+            if self._round_stale() or (
+                isinstance(round_id, int) and (self._attempts_cache is None or self._attempts_cache[0] != round_id)
+            ):
+                # Cold cache (first buzz since the last change): one concurrent batch.
+                pool = get_pool()
+                self._round_version = auth.players_version
+                _, r, attempts = await asyncio.gather(
+                    self.config(), self.current_round(),
+                    self._attempts(pool, round_id) if isinstance(round_id, int) else asyncio.sleep(0, []),
+                )
+                self._round_cache = r
+                if isinstance(round_id, int):
+                    self._attempts_cache = (round_id, list(attempts))
+            cfg = await self.config()
+            r = self._round_cache
+            attempts = self._attempts_cache[1] if self._attempts_cache and self._attempts_cache[0] == round_id else []
             if r is None or r["id"] != round_id:
                 return ack(False, "closed")
             if r["status"] == "judging":
@@ -386,8 +481,9 @@ class SingGuessGame(GameModule):
             ts = normalize_buzz_ts(msg.get("ts"), arrival_ms, r["opens_at_ms"])
             if ts is None:
                 return ack(False, "early")
+            # Team list only matters for "everyone is out", not for this buzz.
             _, out, cooldown, _ = compute_lockout(
-                team_ids, attempts, cfg["max_attempts"], cfg["wrong_cooldown_sec"], song_time(r, arrival_ms)
+                [], attempts, cfg["max_attempts"], cfg["wrong_cooldown_sec"], song_time(r, arrival_ms)
             )
             if player["team_id"] in out:
                 return ack(False, "out")
@@ -407,7 +503,7 @@ class SingGuessGame(GameModule):
         def ack(ok: bool, reason: str) -> dict:
             return {"type": "singer_ack", "game": KEY, "round_id": round_id, "ok": ok, "reason": reason}
 
-        async with self.lock:
+        async with self._writing():
             async with get_pool().acquire() as conn:
                 if (await self.config(conn))["singer_mode"] != "team":
                     return ack(False, "rotate")
@@ -432,7 +528,7 @@ class SingGuessGame(GameModule):
             # The window runs from when the first buzz *arrived*, not from
             # when its checks finished.
             await asyncio.sleep(max(0, first_arrival_ms + BUZZ_WINDOW_MS - now_ms()) / 1000)
-            async with self.lock:
+            async with self._writing():
                 # No need to re-read the round: every status change happens
                 # under self.lock and cancels this task (_clear_buzz), so if
                 # we got here the round is still open.
@@ -508,7 +604,7 @@ class SingGuessGame(GameModule):
                 raise GameError(400, "演唱者不屬於演唱隊伍")
 
     async def new_round(self, song_id: int, singer_team_id: int | None, singer_player_id: int | None) -> None:
-        async with self.lock:
+        async with self._writing():
             async with get_pool().acquire() as conn, conn.transaction():
                 r = await self.current_round(conn)
                 if r is not None and r["status"] != "revealed":
@@ -534,90 +630,116 @@ class SingGuessGame(GameModule):
         await broadcast()
 
     async def start(self) -> int:
-        async with self.lock:
-            async with get_pool().acquire() as conn:
-                r = await self._require_round(conn, ("ready",))
-                started = now_ms()  # the host's click also starts the headphone audio
-                opens_at = started + BUZZ_OPEN_DELAY_MS
-                await conn.execute(
-                    """UPDATE eos_sg_rounds SET status = 'open', opens_at_ms = $2, song_ms = 0, clock_started_ms = $3
-                       WHERE id = $1""",
-                    r["id"], opens_at, started,
-                )
-            self._clear_buzz()
+        async with self._writing():
+            r = await self._cached_round()
+            if r is None:
+                raise GameError(409, "目前沒有題目")
+            if r["status"] != "ready":
+                raise GameError(409, f"目前題目狀態為 {r['status']}，無法執行此操作")
+            started = now_ms()  # the host's click also starts the headphone audio
+            opens_at = started + BUZZ_OPEN_DELAY_MS
             round_id = r["id"]
+            self._clear_buzz()
 
             def opened(pub: dict) -> bool:
                 rnd = (pub.get("game") or {}).get("round") if pub.get("active_game") == KEY else None
                 if not rnd or rnd["id"] != round_id or rnd["status"] != "ready":
                     return False
-                rnd.update(status="open", opens_at_ms=opens_at)
+                rnd.update(status="open", opens_at_ms=opens_at,
+                           song_clock={"base_ms": 0, "started_ms": started})
                 return True
 
-            # Phones must learn opens_at well before it passes: send now,
-            # don't wait for the full rebuild.
+            # Phones must learn opens_at well before it passes: tell them
+            # first, write second (a failed write is undone by the broadcast).
             send_patch_soon(opened)
+            try:
+                done = await get_pool().execute(
+                    """UPDATE eos_sg_rounds SET status = 'open', opens_at_ms = $2, song_ms = 0, clock_started_ms = $3
+                       WHERE id = $1 AND status = 'ready'""",
+                    round_id, opens_at, started,
+                )
+                if done.endswith(" 0"):
+                    raise GameError(409, "題目狀態已改變，請重新整理")
+            except Exception:
+                broadcast_soon(invalidate=True)
+                raise
         broadcast_soon(invalidate=True)
         return opens_at
 
     async def judge(self, correct: bool) -> dict:
-        async with self.lock:
-            async with get_pool().acquire() as conn, conn.transaction():
-                r = await self._require_round(conn, ("judging",))
-                team_id = r["buzz_team_id"]
-                if team_id is None:
-                    raise GameError(409, "搶答隊伍已不存在")
-                await conn.execute(
-                    """INSERT INTO eos_sg_attempts (round_id, team_id, player_id, player_name, correct, at_ms, song_ms)
-                       VALUES ($1,$2,$3,$4,$5,$6,$7)""",
-                    r["id"], team_id, r["buzz_player_id"], r["buzz_player_name"] or "", correct, now_ms(), r["song_ms"],
+        """答對 / 答錯. The outcome is worked out from the cache and sent to every
+        screen first; the database is written after (all under the lock, so
+        nothing can change in between)."""
+        async with self._writing():
+            r = await self._cached_round()
+            if r is None:
+                raise GameError(409, "目前沒有題目")
+            if r["status"] != "judging":
+                raise GameError(409, f"目前題目狀態為 {r['status']}，無法執行此操作")
+            team_id = r["buzz_team_id"]
+            if team_id is None:
+                raise GameError(409, "搶答隊伍已不存在")
+            round_id = r["id"]
+            cfg = await self.config()
+            attempts = await self._cached_attempts(round_id)
+            verdict_at = now_ms()
+            new_attempt = {"team_id": team_id, "player_name": r["buzz_player_name"] or "", "correct": correct,
+                           "song_ms": r["song_ms"]}
+            result: dict = {"correct": correct}
+            base = bonus = 0
+            singer_team = r["singer_team_id"]
+            song = None
+            if correct:
+                song = await self._song(r["song_id"])
+                base = points_for(cfg, song["difficulty"] if song else 3)
+                bonus = int(cfg["singer_bonus"]) if singer_team is not None else 0  # any correct answer
+                result.update(points=base, bonus=bonus, revealed=True)
+                reason = "correct"
+            else:
+                team_ids = await self._cached_team_ids()
+                wrong, out, cooldown, exhausted = compute_lockout(
+                    team_ids, [*attempts, new_attempt], cfg["max_attempts"], cfg["wrong_cooldown_sec"], r["song_ms"]
                 )
-                cfg = await self.config(conn)
-                result: dict = {"correct": correct}
-                if correct:
-                    song = await conn.fetchrow("SELECT title, difficulty FROM eos_sg_songs WHERE id = $1", r["song_id"])
-                    difficulty = song["difficulty"] if song else 3
-                    base = points_for(cfg, difficulty)
-                    # Any correct answer earns the singer's team the bonus.
-                    singer_team = r["singer_team_id"]
-                    bonus = int(cfg["singer_bonus"]) if singer_team is not None else 0
-                    ref = f"round:{r['id']}"
-                    note = f"第{r['number']}題" + (f" {song['title']}" if song else "")
-                    if base:
-                        await scores.award(team_id, KEY, base, "correct", ref, note, conn)
-                    if bonus:
-                        await scores.award(singer_team, KEY, bonus, "singer_bonus", ref, note + " 演唱加分", conn)
-                    await conn.execute(
-                        """UPDATE eos_sg_rounds SET status = 'revealed', reveal_reason = 'correct',
-                           winner_team_id = $2, winner_player_name = $3, points_awarded = $4,
-                           bonus_awarded = $5, revealed_at = now() WHERE id = $1""",
-                        r["id"], team_id, r["buzz_player_name"], base, bonus,
-                    )
-                    result.update(points=base, bonus=bonus, revealed=True)
+                if exhausted:
+                    song = await self._song(r["song_id"])
+                    result["revealed"] = True
+                    reason = "exhausted"
                 else:
-                    wrong, out, cooldown, exhausted = await self._lock_info(conn, r["id"], cfg, r["song_ms"])
-                    if exhausted:
-                        await conn.execute(
-                            """UPDATE eos_sg_rounds SET status = 'revealed', reveal_reason = 'exhausted',
-                               revealed_at = now() WHERE id = $1""",
-                            r["id"],
-                        )
-                        result["revealed"] = True
-                    else:
-                        resumed = now_ms()  # 答錯 also resumes the headphone audio
-                        opens_at = resumed + BUZZ_OPEN_DELAY_MS
-                        await conn.execute(
-                            """UPDATE eos_sg_rounds SET status = 'open', opens_at_ms = $2, buzz_player_id = NULL,
-                               buzz_player_name = NULL, buzz_team_id = NULL, clock_started_ms = $3 WHERE id = $1""",
-                            r["id"], opens_at, resumed,
-                        )
-                        result.update(revealed=False, opens_at_ms=opens_at)
-            self._clear_buzz()
-            if not result.get("revealed", True):
-                round_id = r["id"]
-                attempt = {"team_id": team_id, "player_name": r["buzz_player_name"] or "", "correct": False}
+                    resumed = verdict_at  # 答錯 also resumes the headphone audio
+                    opens_at = resumed + BUZZ_OPEN_DELAY_MS
+                    result.update(revealed=False, opens_at_ms=opens_at)
+                    reason = None
+            public_attempt = {k: new_attempt[k] for k in ("team_id", "player_name", "correct")}
 
-                def reopened(pub: dict) -> bool:
+            if reason is not None:  # revealed
+                payload = await self.song_payload(song)
+                if payload:
+                    payload["media"] = cfg["reveal_media"] if payload["youtube_id"] else "cover"
+                winner_team = team_id if correct else None
+                winner_name = r["buzz_player_name"] if correct else None
+
+                def patch(pub: dict) -> bool:
+                    rnd = (pub.get("game") or {}).get("round") if pub.get("active_game") == KEY else None
+                    if not rnd or rnd["id"] != round_id or rnd["status"] != "judging":
+                        return False
+                    attempts_pub = [*rnd["attempts"], public_attempt]
+                    wrong_counts = dict(rnd["wrong_counts"])
+                    if not correct:
+                        wrong_counts[str(team_id)] = wrong_counts.get(str(team_id), 0) + 1
+                    rnd.update(
+                        status="revealed", buzz=None, buzz_list=[], attempts=attempts_pub, wrong_counts=wrong_counts,
+                        locked_team_ids=[], cooldown_until_song={}, song=payload,
+                        result={"reason": reason, "winner_team_id": winner_team, "winner_player_name": winner_name,
+                                "points": base, "bonus": bonus},
+                    )
+                    for t in pub.get("teams") or []:
+                        add = (base if t["id"] == team_id and correct else 0) + (bonus if t["id"] == singer_team else 0)
+                        if add:
+                            t["score"] += add
+                            t["scores_by_game"] = {**t["scores_by_game"], KEY: t["scores_by_game"].get(KEY, 0) + add}
+                    return True
+            else:
+                def patch(pub: dict) -> bool:
                     rnd = (pub.get("game") or {}).get("round") if pub.get("active_game") == KEY else None
                     if not rnd or rnd["id"] != round_id or rnd["status"] != "judging":
                         return False
@@ -626,17 +748,56 @@ class SingGuessGame(GameModule):
                         wrong_counts={str(k): v for k, v in wrong.items()},
                         locked_team_ids=sorted(out), cooldown_until_song={str(k): v for k, v in cooldown.items()},
                         song_clock={"base_ms": r["song_ms"], "started_ms": resumed},
-                        attempts=[*rnd["attempts"], attempt],
+                        attempts=[*rnd["attempts"], public_attempt],
                     )
                     return True
 
-                send_patch_soon(reopened)  # same reason as start()
+            self._clear_buzz()
+            send_patch_soon(patch)  # every screen now; the write follows
+            try:
+                async with get_pool().acquire() as conn, conn.transaction():
+                    await conn.execute(
+                        """INSERT INTO eos_sg_attempts (round_id, team_id, player_id, player_name, correct, at_ms, song_ms)
+                           VALUES ($1,$2,$3,$4,$5,$6,$7)""",
+                        round_id, team_id, r["buzz_player_id"], r["buzz_player_name"] or "", correct, verdict_at, r["song_ms"],
+                    )
+                    if correct:
+                        ref = f"round:{round_id}"
+                        note = f"第{r['number']}題" + (f" {song['title']}" if song else "")
+                        if base:
+                            await scores.award(team_id, KEY, base, "correct", ref, note, conn)
+                        if bonus:
+                            await scores.award(singer_team, KEY, bonus, "singer_bonus", ref, note + " 演唱加分", conn)
+                        done = await conn.execute(
+                            """UPDATE eos_sg_rounds SET status = 'revealed', reveal_reason = 'correct',
+                               winner_team_id = $2, winner_player_name = $3, points_awarded = $4,
+                               bonus_awarded = $5, revealed_at = now() WHERE id = $1 AND status = 'judging'""",
+                            round_id, team_id, r["buzz_player_name"], base, bonus,
+                        )
+                    elif reason == "exhausted":
+                        done = await conn.execute(
+                            """UPDATE eos_sg_rounds SET status = 'revealed', reveal_reason = 'exhausted',
+                               revealed_at = now() WHERE id = $1 AND status = 'judging'""",
+                            round_id,
+                        )
+                    else:
+                        done = await conn.execute(
+                            """UPDATE eos_sg_rounds SET status = 'open', opens_at_ms = $2, buzz_player_id = NULL,
+                               buzz_player_name = NULL, buzz_team_id = NULL, clock_started_ms = $3
+                               WHERE id = $1 AND status = 'judging'""",
+                            round_id, opens_at, resumed,
+                        )
+                    if done.endswith(" 0"):
+                        raise GameError(409, "題目狀態已改變，請重新整理")
+            except Exception:
+                broadcast_soon(invalidate=True)  # put every screen back to what's stored
+                raise
         broadcast_soon(invalidate=True)
         return result
 
     async def undo(self) -> None:
         """Revert the most recent 答對/答錯 of the current round back to judging."""
-        async with self.lock:
+        async with self._writing():
             async with get_pool().acquire() as conn, conn.transaction():
                 r = await self.current_round(conn)
                 if not await self._can_undo(conn, r):
@@ -662,7 +823,7 @@ class SingGuessGame(GameModule):
         await broadcast()
 
     async def reveal(self) -> None:
-        async with self.lock:
+        async with self._writing():
             async with get_pool().acquire() as conn:
                 r = await self._require_round(conn, ("ready", "open", "judging"))
                 await conn.execute(
@@ -676,7 +837,7 @@ class SingGuessGame(GameModule):
     async def singer_cheat(self) -> None:
         """The singer broke the rules: skip the question, nobody scores.
         Also works after the reveal — it takes back the points already given."""
-        async with self.lock:
+        async with self._writing():
             async with get_pool().acquire() as conn, conn.transaction():
                 r = await self._require_round(conn)
                 if r["singer_team_id"] is None:
@@ -695,7 +856,7 @@ class SingGuessGame(GameModule):
         await broadcast()
 
     async def delete_round(self) -> None:
-        async with self.lock:
+        async with self._writing():
             async with get_pool().acquire() as conn, conn.transaction():
                 r = await self._require_round(conn)
                 await scores.retract(KEY, f"round:{r['id']}", conn)
@@ -705,7 +866,7 @@ class SingGuessGame(GameModule):
 
     async def set_singer(self, team_id: int | None, player_id: int | None, auto: bool = False) -> None:
         """auto: pick the team's next singer in rotation (e.g. after changing the team)."""
-        async with self.lock:
+        async with self._writing():
             async with get_pool().acquire() as conn:
                 r = await self._require_round(conn, ("ready", "open", "judging"))
                 rotate = (await self.config(conn))["singer_mode"] == "rotate"
@@ -723,6 +884,7 @@ class SingGuessGame(GameModule):
     async def reset(self, conn: asyncpg.Connection) -> None:
         await conn.execute("DELETE FROM eos_sg_rounds")
         self._clear_buzz()
+        self._dirty()
 
 
 game = SingGuessGame()
