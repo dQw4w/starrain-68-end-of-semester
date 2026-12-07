@@ -54,7 +54,8 @@ CREATE TABLE IF NOT EXISTS eos_sg_songs (
     -- Object path in Supabase Storage (or local media dir).
     audio_path TEXT,
     audio_mime TEXT,
-    -- Where the headphone audio starts (skip the intro).
+    -- Where the headphone audio starts. Always kept equal to video_start_sec
+    -- (the router writes both from one value; see the sync below).
     audio_start_sec REAL NOT NULL DEFAULT 0,
     cover_url TEXT,
     notes TEXT NOT NULL DEFAULT '',
@@ -64,6 +65,9 @@ CREATE TABLE IF NOT EXISTS eos_sg_songs (
 -- Where the projector starts playing on reveal (e.g. straight to the
 -- chorus). NULL = same start point as during guessing.
 ALTER TABLE eos_sg_songs ADD COLUMN IF NOT EXISTS reveal_start_sec REAL CHECK (reveal_start_sec >= 0);
+-- The audio file starts where YouTube does (one 起始時間 for both). Songs
+-- saved back when they could differ take the YouTube start.
+UPDATE eos_sg_songs SET audio_start_sec = video_start_sec WHERE audio_start_sec <> video_start_sec;
 
 CREATE TABLE IF NOT EXISTS eos_sg_rounds (
     id SERIAL PRIMARY KEY,

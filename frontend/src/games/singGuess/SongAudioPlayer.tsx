@@ -22,7 +22,7 @@ export const SongAudioPlayer = forwardRef<SongAudioHandle, { song: RevealSong | 
   const [playing, setPlaying] = useState(false)
   const [volume, setVolume] = useState(() => Number(getPref('eos.sg.volume') ?? '1'))
   const mode: 'file' | 'youtube' | 'none' = song?.audio_url ? 'file' : song?.youtube_id ? 'youtube' : 'none'
-  const start = mode === 'file' ? song!.audio_start_sec : song?.video_start_sec ?? 0
+  const start = song?.video_start_sec ?? 0 // one 起始時間 for the file and YouTube
   // 公布答案的開始秒數 (usually the chorus): a hint the host can jump to when
   // nobody gets it from the verse.
   const chorus = song?.reveal_start_sec ?? null

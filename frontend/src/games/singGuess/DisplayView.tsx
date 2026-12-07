@@ -112,8 +112,7 @@ function RevealMedia({ song, live }: { song: RevealSong; live: Live }) {
   const useYoutube = song.media === 'youtube' && !!song.youtube_id
   const [autoMuted, setAutoMuted] = useState(false)
   // Reveal can jump straight to the chorus; otherwise reuse the guessing start.
-  const videoStart = song.reveal_start_sec ?? song.video_start_sec
-  const audioStart = song.reveal_start_sec ?? song.audio_start_sec
+  const start = song.reveal_start_sec ?? song.video_start_sec
 
   // A click anywhere on the projector counts as a gesture: use it to unmute.
   useEffect(() => {
@@ -138,10 +137,10 @@ function RevealMedia({ song, live }: { song: RevealSong; live: Live }) {
             a?.pause()
             break
           case 'restart':
-            yt.current?.seek(videoStart)
+            yt.current?.seek(start)
             yt.current?.play()
             if (a) {
-              a.currentTime = audioStart
+              a.currentTime = start
               void a.play()
             }
             break
@@ -152,7 +151,7 @@ function RevealMedia({ song, live }: { song: RevealSong; live: Live }) {
             break
         }
       }),
-    [live, videoStart, audioStart],
+    [live, start],
   )
 
   if (useYoutube)
@@ -161,7 +160,7 @@ function RevealMedia({ song, live }: { song: RevealSong; live: Live }) {
         <YouTubePlayer
           ref={yt}
           videoId={song.youtube_id!}
-          start={videoStart}
+          start={start}
           autoplay
           controls={false}
           onAutoMuted={setAutoMuted}
@@ -188,7 +187,7 @@ function RevealMedia({ song, live }: { song: RevealSong; live: Live }) {
           autoPlay
           onLoadedMetadata={(e) => {
             const a = e.currentTarget
-            a.currentTime = audioStart
+            a.currentTime = start
             // autoPlay can lose the race with the seek; ask again explicitly.
             void a.play().catch(() => {})
           }}

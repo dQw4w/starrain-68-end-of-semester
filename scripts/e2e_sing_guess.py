@@ -82,11 +82,14 @@ async def main():
     assert dup.status_code == 409, "duplicate (case-insensitive) name must be rejected"
 
     song = (await c.post(f"{SG}/songs", json={"title": "小幸運", "artist": "田馥甄", "language": "華語", "difficulty": 4,
-                                               "youtube": "https://www.youtube.com/watch?v=Mtb-lQr4LVQ&t=10", "audio_start_sec": 12.5}, headers=H)).json()["id"]
+                                               "youtube": "https://www.youtube.com/watch?v=Mtb-lQr4LVQ&t=10",
+                                               "video_start_sec": 10, "audio_start_sec": 12.5}, headers=H)).json()["id"]
     up = await c.post(f"{SG}/songs/{song}/audio", files={"file": ("x.mp3", b"ID3fakeaudio" * 100, "audio/mpeg")}, headers=H)
     assert up.status_code == 200, up.text
     song_detail = (await c.get(f"{SG}/songs/{song}", headers=H)).json()
     assert song_detail["youtube_id"] == "Mtb-lQr4LVQ" and song_detail["audio_url"], song_detail
+    # One 起始時間 for YouTube and the audio file: a separate audio start is ignored.
+    assert song_detail["video_start_sec"] == 10 and "audio_start_sec" not in song_detail, song_detail
     media = await c.get(song_detail["audio_url"])
     assert media.status_code == 200 and media.content.startswith(b"ID3"), "local media served"
 

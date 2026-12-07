@@ -26,8 +26,9 @@ class SongIn(BaseModel):
     language: str = Field(default="", max_length=40)
     difficulty: int = Field(default=3, ge=1, le=5)
     youtube: str | None = None  # URL or 11-char id
+    # 起始時間 for both YouTube and the audio file (audio_start_sec, if sent
+    # by an old client or an old export, is ignored).
     video_start_sec: float = Field(default=0, ge=0)
-    audio_start_sec: float = Field(default=0, ge=0)
     # 公布答案時開始播放的秒數; None = same as the guessing start point.
     reveal_start_sec: float | None = Field(default=None, ge=0)
     cover_url: str | None = None
@@ -40,14 +41,14 @@ def _song_values(body: SongIn) -> tuple:
         raise HTTPException(400, "無法辨識 YouTube 連結")
     return (
         body.title.strip(), body.artist.strip(), body.language.strip(), body.difficulty, yid,
-        body.video_start_sec, body.audio_start_sec, (body.cover_url or "").strip() or None, body.notes,
+        body.video_start_sec, body.video_start_sec, (body.cover_url or "").strip() or None, body.notes,
         body.reveal_start_sec,
     )
 
 
 _SONG_LIST_SQL = """
     SELECT s.id, s.title, s.artist, s.language, s.difficulty, s.youtube_id, s.video_start_sec,
-           s.audio_path IS NOT NULL AS has_audio, s.audio_start_sec, s.reveal_start_sec, s.cover_url, s.notes,
+           s.audio_path IS NOT NULL AS has_audio, s.reveal_start_sec, s.cover_url, s.notes,
            (SELECT count(*) FROM eos_sg_rounds r WHERE r.song_id = s.id)::int AS times_played
     FROM eos_sg_songs s
 """
@@ -200,7 +201,7 @@ class ImportSong(SongIn):
 async def export_songs():
     """Library backup (metadata only — audio files stay in storage)."""
     rows = await get_pool().fetch(
-        """SELECT title, artist, language, difficulty, youtube_id, video_start_sec, audio_start_sec,
+        """SELECT title, artist, language, difficulty, youtube_id, video_start_sec,
                   reveal_start_sec, cover_url, notes FROM eos_sg_songs ORDER BY id"""
     )
     return [dict(r) for r in rows]

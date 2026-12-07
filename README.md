@@ -117,7 +117,7 @@ once (one per line, aliases after commas: `長頸鹿, 麒麟鹿`).
 5. Reveal: the projector shows the title and artist and plays the YouTube MV,
    or the cover art plus the uploaded audio. Each song has two start points
    in the song editor: the guessing start (起始時間, e.g. up to ~5 s before
-   the first verse) and **公布答案時開始播放的秒數** (e.g. the chorus). Leave
+   the first verse; shared by YouTube and the uploaded audio file) and **公布答案時開始播放的秒數** (e.g. the chorus). Leave
    the second one blank to reuse the guessing start.
 6. Scoring: a flat number of points, or points per difficulty (1–5★), for the
    team that answers right. Whenever *any* team answers right, the singer's

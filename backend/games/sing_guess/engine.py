@@ -315,7 +315,6 @@ class SingGuessGame(GameModule):
             "video_start_sec": s["video_start_sec"],
             "audio_url": await storage.url(s["audio_path"]) if with_audio else None,
             "has_audio": bool(s["audio_path"]),
-            "audio_start_sec": s["audio_start_sec"],
             "reveal_start_sec": s.get("reveal_start_sec"),
             "cover_url": s["cover_url"] or youtube_thumb(s["youtube_id"]),
             "notes": s["notes"],

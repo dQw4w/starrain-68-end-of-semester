@@ -17,7 +17,6 @@ export interface RevealSong {
   video_start_sec: number
   audio_url: string | null
   has_audio: boolean
-  audio_start_sec: number
   /** 公布答案時開始播放的秒數; null = same as the guessing start. */
   reveal_start_sec: number | null
   cover_url: string | null
@@ -114,7 +113,6 @@ export interface SongRow {
   youtube_id: string | null
   video_start_sec: number
   has_audio: boolean
-  audio_start_sec: number
   /** 公布答案時開始播放的秒數; null = same as the guessing start. */
   reveal_start_sec: number | null
   cover_url: string | null
