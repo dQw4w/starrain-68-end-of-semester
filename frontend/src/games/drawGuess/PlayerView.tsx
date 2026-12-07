@@ -177,24 +177,13 @@ function Result({ team }: { team: DGTeam }) {
     return (
       <div className="w-full animate-pop rounded-2xl bg-emerald-600 px-6 py-6 text-white">
         <div className="text-3xl font-black">🎉 答對了！</div>
-        {team.held ? (
-          <>
-            <div className="mt-1">
-              第 {team.attempt_no} 次猜中・{fmtSeconds(team.correct_after_ms)}
-            </div>
-            <div className="mt-2 text-sm opacity-90">⏳ 還有其他隊的答案在等主持人判定，判定完會公布名次與分數</div>
-          </>
-        ) : (
-          <>
-            <div className="mt-1">
-              第 {team.rank} 名・第 {team.attempt_no} 次猜中・{fmtSeconds(team.correct_after_ms)}
-            </div>
-            <div className="mt-1 text-2xl font-black">
-              +{team.points + team.bonus}
-              {team.bonus > 0 && <span className="ml-2 text-base font-normal">（含速度 +{team.bonus}）</span>}
-            </div>
-          </>
-        )}
+        <div className="mt-1">
+          第 {team.rank} 名・第 {team.attempt_no} 次猜中・{fmtSeconds(team.correct_after_ms)}
+        </div>
+        <div className="mt-1 text-2xl font-black">
+          +{team.points + team.bonus}
+          {team.bonus > 0 && <span className="ml-2 text-base font-normal">（含速度 +{team.bonus}）</span>}
+        </div>
       </div>
     )
   if (team.status === 'dq') return <div className="w-full rounded-2xl bg-rose-900/60 px-6 py-6 text-2xl font-black text-rose-200">🚫 本題 DQ（0 分）</div>

@@ -20,6 +20,8 @@ on their phone (max_attempts per question).
   change if the waiting guess turns out right, so its points are neither
   shown nor added to the scoreboard until every such guess is judged. Teams
   that finished before any waiting guess can't be overtaken and keep theirs.
+  Everyone but the host sees a held team as still waiting for a verdict
+  (status and the correct guess read "pending"), even after the reveal.
 
 The word is never in the public snapshot (projector + every phone) until the
 reveal; drawers get it via private_states().
@@ -174,9 +176,11 @@ class DrawGuessGame(GameModule):
         team_list = []
         for t in teams:
             e, row = ev[t["id"]], rows.get(t["id"])
+            # Held: shown to everyone but the host as still waiting.
+            masked = e["held"] and not full
             attempts = []
             for g in e["guesses"]:
-                a = {"verdict": g["verdict"], "auto": g["auto"], "by_host": g["by_host"],
+                a = {"verdict": "pending" if masked and g["verdict"] == "correct" else g["verdict"], "auto": g["auto"], "by_host": g["by_host"],
                      "after_ms": g["submitted_ms"] - started if started else None}
                 if show_text:
                     a.update(id=g["id"], text=g["text"], player_name=g["player_name"])
@@ -186,10 +190,10 @@ class DrawGuessGame(GameModule):
                 "guesser_player_id": row["guesser_player_id"] if row else None,
                 "guesser_name": row["guesser_name"] if row else None,
                 "dq": bool(row and row["dq"]),
-                "status": e["status"],
+                "status": "pending" if masked else e["status"],
                 "attempts": attempts,
-                "attempt_no": e["attempt_no"],
-                "correct_after_ms": e["correct_ms"] - started if e["correct_ms"] and started else None,
+                "attempt_no": None if masked else e["attempt_no"],
+                "correct_after_ms": None if masked else (e["correct_ms"] - started if e["correct_ms"] and started else None),
                 # Held (see module doc): the host sees the provisional numbers,
                 # everyone else only that the team got it.
                 "held": e["held"],
@@ -262,7 +266,8 @@ class DrawGuessGame(GameModule):
         )
         if q is None:
             return {p["id"]: {"question_id": None} for p in players}
-        _, rows, guesses = await self._load(pool, q["id"])
+        _, _, rows, ev = await self._evaluate(pool, q)
+        # A held team sees its correct guess as still waiting (see _payload).
         out = {}
         for p in players:
             row = rows.get(p["team_id"])
@@ -273,8 +278,9 @@ class DrawGuessGame(GameModule):
                 "role": role,
                 "word": q["word"] if sees_word else None,
                 "team_guesses": [
-                    {"text": g["text"], "verdict": g["verdict"], "by_host": g["by_host"]}
-                    for g in guesses if g["team_id"] == p["team_id"]
+                    {"text": g["text"], "by_host": g["by_host"],
+                     "verdict": "pending" if e["held"] and g["verdict"] == "correct" else g["verdict"]}
+                    for e in [ev.get(p["team_id"])] if e for g in e["guesses"]
                 ],
             }
         return out

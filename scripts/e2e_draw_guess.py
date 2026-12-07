@@ -131,9 +131,13 @@ async def main():
     # change, so they're held back -- not public, not on the scoreboard.
     await settle()
     pub_red = next(t for t in (await c.get("/api/state")).json()["game"]["question"]["teams"] if t["team_id"] == T[0])
-    assert pub_red["status"] == "correct" and pub_red["held"], pub_red
+    # Until then everyone but the host sees red as still waiting for a verdict.
+    assert pub_red["status"] == "pending" and pub_red["held"], pub_red
+    assert [a["verdict"] for a in pub_red["attempts"]] == ["pending"] and pub_red["attempt_no"] is None, pub_red
     assert pub_red["rank"] is None and pub_red["points"] == 0 and pub_red["bonus"] == 0, pub_red
+    assert [g["verdict"] for g in a1.private["team_guesses"]] == ["pending"], a1.private
     adm_red = next(t for t in (await question())["teams"] if t["team_id"] == T[0])
+    assert adm_red["status"] == "correct" and adm_red["attempts"][0]["verdict"] == "correct", adm_red
     assert adm_red["held"] and adm_red["points"] == 30, "host still sees the provisional numbers"
     assert (await team_scores())[T[0]] == 0, "held points aren't on the scoreboard yet"
     # Host judges blue's earlier guess correct -> blue ranks FIRST (submission time wins).
@@ -143,7 +147,9 @@ async def main():
     s = await team_scores()
     assert s[T[1]] == 30 + 15 and s[T[0]] == 30 + 10, s
     pub_red = next(t for t in (await c.get("/api/state")).json()["game"]["question"]["teams"] if t["team_id"] == T[0])
-    assert not pub_red["held"] and pub_red["rank"] == 2 and pub_red["points"] == 30, "released once judged"
+    assert not pub_red["held"] and pub_red["status"] == "correct" and pub_red["rank"] == 2 and pub_red["points"] == 30, "released once judged"
+    await settle()
+    assert [g["verdict"] for g in a1.private["team_guesses"]] == ["correct"], a1.private
     assert (await question())["status"] == "active", "green is still playing -> answer stays hidden"
     # Green: alias? no — 2 wrong, then correct on 3rd -> 10 + 5.
     for txt in ("馬", "斑馬"):

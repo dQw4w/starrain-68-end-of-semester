@@ -84,28 +84,22 @@ function TeamCard({ t, team, q }: { t: DGTeam; team?: Team | null; q: DGQuestion
         <Dots t={t} max={q.max_attempts} />
         <div className={`text-[2.2vw] font-black ${statusColor(t)}`}>
           {t.status === 'correct'
-            ? t.held
-              ? '✔ 答對！'
-              : `✔ 第 ${t.rank} 名`
+            ? `✔ 第 ${t.rank} 名`
             : t.status === 'dq'
               ? '🚫 DQ'
               : q.status === 'ready'
                 ? '準備中'
-                : revealed && (t.status === 'guessing' || t.status === 'pending')
+                : revealed && t.status === 'guessing'
                   ? '沒有猜中'
                   : STATUS_TEXT[t.status]}
         </div>
         {t.status === 'correct' && (
           <div className="text-[1.5vw] text-slate-300">
             第 {t.attempt_no} 次猜中・{fmtSeconds(t.correct_after_ms)}
-            {t.held ? (
-              <div className="text-[1.4vw] font-bold text-amber-300">⏳ 等其他答案判定完，再公布名次與分數</div>
-            ) : (
-              <div className="text-[2vw] font-black text-emerald-300">
-                +{t.points}
-                {t.bonus > 0 && <span className="ml-[0.6vw] text-amber-300">速度 +{t.bonus}</span>}
-              </div>
-            )}
+            <div className="text-[2vw] font-black text-emerald-300">
+              +{t.points}
+              {t.bonus > 0 && <span className="ml-[0.6vw] text-amber-300">速度 +{t.bonus}</span>}
+            </div>
           </div>
         )}
         {revealed && t.attempts.length > 0 && (
