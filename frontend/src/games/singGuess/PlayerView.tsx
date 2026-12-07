@@ -22,7 +22,7 @@ const SINGER_ACK_TEXT: Record<string, string> = {
   rotate: '演唱者由主持人安排',
   closed: '這一題已經結束',
   not_singer_team: '這一題不是你們隊唱',
-  taken: '已經有隊友當演唱者了，選了就不能改',
+  taken: '已經有隊友當演唱者了',
   buzzed: '你已經搶答了，不能改當演唱者',
 }
 
@@ -106,7 +106,6 @@ export function SingGuessPlayer({ state, game, live, me }: PlayerViewProps<SGPub
           <button className="btn mt-3 px-6 py-3 text-lg text-white" style={{ backgroundColor: me.team_color }} onClick={claim}>
             我來唱
           </button>
-          <div className="mt-1 text-xs text-slate-400">選了就不能改</div>
           <SingerRules compact className="mt-3 rounded-xl bg-slate-800 px-3 py-2 text-xs text-slate-300" />
         </>
       )}
@@ -151,7 +150,7 @@ export function SingGuessPlayer({ state, game, live, me }: PlayerViewProps<SGPub
         {myAck && !myAck.accepted && myAck.reason === 'early' && !sent && <div className="text-amber-300">太早了！再按一次</div>}
         <WrongMarks round={round} teamId={me.team_id} />
         {choosing && !round.singer_player_id && (
-          <button className="text-sm text-slate-400 underline" onClick={() => confirm('確定由你來唱？選了就不能改。') && claim()}>
+          <button className="text-sm text-slate-400 underline" onClick={() => confirm('確定由你來唱？') && claim()}>
             🎤 我是這一題的演唱者
           </button>
         )}

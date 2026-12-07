@@ -86,11 +86,16 @@ function RoundCard({ round, ga, admin, live }: { round: SGRound; ga: SGAdmin; ad
   }
   const post = (path: string, body?: unknown) => adminCall(`${SG}/${path}`, body ?? {})
 
-  const start = () =>
-    run(async () => {
+  // Wait for the singer (我來唱, or the host's pick). The admin state is pushed
+  // live, so this flips as soon as someone claims it.
+  const noSinger = !round.singer_player_id
+  const start = () => {
+    if (noSinger && !confirm(`還沒有演唱者${round.singer_mode === 'team' ? '（還沒有人按「我來唱」）' : ''}。確定要直接開始播放並開放搶答？`)) return
+    return run(async () => {
       player.current?.playFromStart() // inside the click: satisfies autoplay rules
       await post('start')
     })
+  }
   const judge = (correct: boolean) =>
     run(async () => {
       const r = await post('judge', { correct })
@@ -149,9 +154,18 @@ function RoundCard({ round, ga, admin, live }: { round: SGRound; ga: SGAdmin; ad
 
       <div className="flex flex-wrap gap-2">
         {round.status === 'ready' && (
-          <button className="btn btn-primary px-6 py-3 text-lg" disabled={busy} onClick={() => void start()}>
-            ▶ 開始播放並開放搶答
-          </button>
+          <div className="flex flex-wrap items-center gap-3">
+            <button className={`btn px-6 py-3 text-lg ${noSinger ? 'bg-slate-600 text-slate-200' : 'btn-primary'}`} disabled={busy} onClick={() => void start()}>
+              ▶ 開始播放並開放搶答
+            </button>
+            {noSinger ? (
+              <span className="animate-pulse text-sm font-bold text-amber-300">
+                ⏳ 等待演唱者{round.singer_mode === 'team' ? '按「我來唱」' : ''}…
+              </span>
+            ) : (
+              <span className="text-sm text-emerald-300">✓ 演唱者：{round.singer_player_name}</span>
+            )}
+          </div>
         )}
         {round.status === 'judging' && (
           <>
@@ -182,7 +196,7 @@ function RoundCard({ round, ga, admin, live }: { round: SGRound; ga: SGAdmin; ad
             ↶ 撤銷判定
           </button>
         )}
-        {round.singer_team_id && round.result?.reason !== 'cheat' && (
+        {round.singer_team_id && round.status !== 'ready' && round.result?.reason !== 'cheat' && (
           <button
             className="btn border border-rose-500 text-rose-300"
             disabled={busy}
