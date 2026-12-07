@@ -38,6 +38,7 @@ export function DrawGuessPlayer({ game, live, me }: PlayerViewProps<DGPublic>) {
     <div className="w-full animate-pop rounded-3xl px-5 py-5 text-white shadow-2xl" style={{ backgroundColor: me.team_color }}>
       <div className="text-5xl">🙈</div>
       <div className="mt-1 text-3xl font-black">你是這一題的猜題者！</div>
+      <div className="mt-2 inline-block rounded-full bg-black/25 px-4 py-1 text-xl font-black">👉 請坐到最前面</div>
       <div className="mt-2 text-sm opacity-90">
         {q.status === 'ready'
           ? '開始後不要看隊友的手機，只能看自己隊的畫，不能偷看別隊的。隊友畫完後，在這裡輸入答案。'
@@ -155,7 +156,7 @@ function GuessBox({ q, team, live }: { q: DGQuestion; team: DGTeam; live: Live }
   return (
     <form onSubmit={submit} className="w-full space-y-3">
       <input
-        className="input py-4 text-center text-2xl"
+        className="input block w-full min-w-0 py-4 text-center text-2xl"
         value={text}
         maxLength={40}
         onChange={(e) => setText(e.target.value)}
