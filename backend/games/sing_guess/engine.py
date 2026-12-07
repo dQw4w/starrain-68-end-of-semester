@@ -7,6 +7,11 @@ Round lifecycle (eos_sg_rounds.status):
                       └──────── wrong (not all out) ──┤
                                                       ├── correct ──▶ revealed
                      reveal (skip) from any state ────┴── all out ──▶ revealed
+                     singer cheated (any state) ─────────────────────▶ revealed ('cheat', no points)
+
+Scoring: the team that answers right gets the question's points, and the
+singer's team gets `singer_bonus` (smaller than any question's points) as
+long as *some* team got it right.
 
 Wrong answers: the team can't buzz again until `wrong_cooldown_sec` more of
 the *song* has played — measured on the song clock, which runs only while
@@ -396,8 +401,9 @@ class SingGuessGame(GameModule):
             return ack(True, "pending")
 
     async def _claim_singer(self, player: dict, round_id, claim: bool) -> dict:
-        """'team' singer mode: a member of the singing team says 我來唱 (or
-        steps back). Before or during the song; a teammate may take over."""
+        """'team' singer mode: a member of the singing team says 我來唱, before
+        or during the song. First come, first served, and final — only the
+        host can change the singer afterwards."""
         def ack(ok: bool, reason: str) -> dict:
             return {"type": "singer_ack", "game": KEY, "round_id": round_id, "ok": ok, "reason": reason}
 
@@ -410,15 +416,14 @@ class SingGuessGame(GameModule):
                     return ack(False, "closed")
                 if r["singer_team_id"] != player["team_id"]:
                     return ack(False, "not_singer_team")
-                if claim:
-                    if r["status"] == "open" and any(b.player_id == player["id"] for b in self.collector.ranked()):
-                        return ack(False, "buzzed")
-                    new = player["id"]
-                else:
-                    if r["singer_player_id"] != player["id"]:
-                        return ack(False, "not_singer")
-                    new = None
-                await conn.execute("UPDATE eos_sg_rounds SET singer_player_id = $2 WHERE id = $1", r["id"], new)
+                if not claim or r["singer_player_id"] is not None:
+                    return ack(False, "taken")
+                if r["status"] == "open" and any(b.player_id == player["id"] for b in self.collector.ranked()):
+                    return ack(False, "buzzed")
+                await conn.execute(
+                    "UPDATE eos_sg_rounds SET singer_player_id = $2 WHERE id = $1 AND singer_player_id IS NULL",
+                    r["id"], player["id"],
+                )
         broadcast_soon()
         return ack(True, "ok")
 
@@ -573,13 +578,15 @@ class SingGuessGame(GameModule):
                     song = await conn.fetchrow("SELECT title, difficulty FROM eos_sg_songs WHERE id = $1", r["song_id"])
                     difficulty = song["difficulty"] if song else 3
                     base = points_for(cfg, difficulty)
-                    bonus = int(cfg["singer_bonus"]) if r["singer_team_id"] == team_id else 0
+                    # Any correct answer earns the singer's team the bonus.
+                    singer_team = r["singer_team_id"]
+                    bonus = int(cfg["singer_bonus"]) if singer_team is not None else 0
                     ref = f"round:{r['id']}"
                     note = f"第{r['number']}題" + (f" {song['title']}" if song else "")
                     if base:
                         await scores.award(team_id, KEY, base, "correct", ref, note, conn)
                     if bonus:
-                        await scores.award(team_id, KEY, bonus, "singer_bonus", ref, note + " 演唱加分", conn)
+                        await scores.award(singer_team, KEY, bonus, "singer_bonus", ref, note + " 演唱加分", conn)
                     await conn.execute(
                         """UPDATE eos_sg_rounds SET status = 'revealed', reveal_reason = 'correct',
                            winner_team_id = $2, winner_player_name = $3, points_awarded = $4,
@@ -661,6 +668,27 @@ class SingGuessGame(GameModule):
                 await conn.execute(
                     """UPDATE eos_sg_rounds SET status = 'revealed', reveal_reason = 'skipped',
                        revealed_at = now() WHERE id = $1""",
+                    r["id"],
+                )
+            self._clear_buzz()
+        await broadcast()
+
+    async def singer_cheat(self) -> None:
+        """The singer broke the rules: skip the question, nobody scores.
+        Also works after the reveal — it takes back the points already given."""
+        async with self.lock:
+            async with get_pool().acquire() as conn, conn.transaction():
+                r = await self._require_round(conn)
+                if r["singer_team_id"] is None:
+                    raise GameError(409, "本題沒有演唱隊伍")
+                if r["reveal_reason"] == "cheat":
+                    raise GameError(409, "本題已判定作弊")
+                await scores.retract(KEY, f"round:{r['id']}", conn)
+                await conn.execute(
+                    """UPDATE eos_sg_rounds SET status = 'revealed', reveal_reason = 'cheat',
+                       winner_team_id = NULL, winner_player_name = NULL, points_awarded = 0, bonus_awarded = 0,
+                       buzz_player_id = NULL, buzz_player_name = NULL, buzz_team_id = NULL,
+                       revealed_at = COALESCE(revealed_at, now()) WHERE id = $1""",
                     r["id"],
                 )
             self._clear_buzz()

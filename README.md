@@ -88,14 +88,19 @@ once (one per line, aliases after commas: `長頸鹿, 麒麟鹿`).
    or 🎲 at random filtered by language, difficulty or "not played yet". The
    singing team rotates automatically. Who sings is set in 規則設定 → 演唱者:
    - **隊伍自己決定** (default): the singing team talks it over, and the singer
-     presses **我來唱** on their phone. A teammate can take over (換我唱), and
-     the singer can step back (我不唱了).
+     presses **我來唱** on their phone. First press wins and it's final: no
+     taking over, no stepping back (only the host can change it).
    - **自動輪替**: the next player of the team is assigned automatically (join
      order, preferring players whose phones are connected).
 
    Either way the host can set or change the singer, before or during the
    round. The singer's phone says **你是演唱者！** and has no buzz button, and
-   the server rejects any buzz from them.
+   the server rejects any buzz from them. The singer's phone, the 我來唱 box
+   and the projector (before the song starts) show the singing rules: imitate
+   the original singer as well as you can (even in a language you don't
+   speak; no humming just the tune), don't say the title except where it's in
+   the lyrics, and sing along with what's in the headphones (no jumping to
+   the chorus).
 2. **▶ 開始播放並開放搶答** starts the audio on the host laptop. The stage
    headphones are plugged into that laptop. Buzzing opens on every phone at
    the same moment.
@@ -114,14 +119,39 @@ once (one per line, aliases after commas: `長頸鹿, 麒麟鹿`).
    in the song editor: the guessing start (起始時間, e.g. up to ~5 s before
    the first verse) and **公布答案時開始播放的秒數** (e.g. the chorus). Leave
    the second one blank to reuse the guessing start.
-6. Scoring: a flat number of points, or points per difficulty (1–5★). If the
-   singer's own team guesses right, it also gets the 演唱加分 bonus. Every
+6. Scoring: a flat number of points, or points per difficulty (1–5★), for the
+   team that answers right. Whenever *any* team answers right, the singer's
+   team also gets the 演唱加分 bonus, which must be smaller than the lowest
+   points for a correct answer (saving the settings checks this). Every
    number is set in **規則設定**.
+7. **🚫 演唱者作弊**: if the singer broke the rules, the question is skipped
+   and nobody scores, the singer's team included. It works during the song or
+   after the reveal, when it takes back the points already given. It can't be
+   undone.
 
 Things you can fix mid-game: **↶ 撤銷判定** undoes the last 答對/答錯 for the
 current question, including its points. **刪除本題** removes the question so
 the song counts as unplayed again. **公布答案（跳過）** skips the question.
 **總覽 → 手動調整** adds or removes points by hand.
+
+### One laptop, two screens
+
+The host laptop can run both pages: **/admin** on the laptop screen and
+**/display** in a second Chrome window, full screen on the HDMI projector.
+
+1. Connect the Bluetooth headphones first, then set the Mac's sound output
+   to **HDMI** (Control Center → Sound). macOS switches the output to Bluetooth
+   whenever the headphones connect, so check it again after reconnecting.
+2. On /admin, under the song player, click **選擇輸出裝置（耳機）** and choose
+   the headphones. Chrome asks for microphone permission once; that's only to
+   list the device names. The choice is remembered.
+
+The projector page (MV, cover audio, sound effects) plays to the system
+output (HDMI), and the headphone audio goes to the device you picked. A
+YouTube video can't be sent to a chosen device, so a song without an
+uploaded audio file would play its headphone audio through the projector.
+Download audio files for every song first (the admin player warns about
+this). Device choice needs Chrome or Edge, on `localhost` or https.
 
 ### Song library
 

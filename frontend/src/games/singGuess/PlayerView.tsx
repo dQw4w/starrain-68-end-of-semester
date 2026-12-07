@@ -4,6 +4,7 @@ import { Stars } from '../../components/Stars'
 import { TeamChip, teamById } from '../../components/TeamChip'
 import { useTicker } from '../../lib/live'
 import { cooldownLeft } from './cooldown'
+import { SingerRules } from './SingerRules'
 import type { PlayerViewProps } from '../types'
 import type { SGPublic } from './types'
 
@@ -21,7 +22,7 @@ const SINGER_ACK_TEXT: Record<string, string> = {
   rotate: '演唱者由主持人安排',
   closed: '這一題已經結束',
   not_singer_team: '這一題不是你們隊唱',
-  not_singer: '你目前不是演唱者',
+  taken: '已經有隊友當演唱者了，選了就不能改',
   buzzed: '你已經搶答了，不能改當演唱者',
 }
 
@@ -60,8 +61,8 @@ export function SingGuessPlayer({ state, game, live, me }: PlayerViewProps<SGPub
   const isSinger = round.singer_player_id === me.id
   // 'team' mode: the singing team decides who sings; whoever does presses 我來唱.
   const choosing = round.singer_mode === 'team' && round.singer_team_id === me.team_id && (round.status === 'ready' || round.status === 'open')
-  const claim = (claimIt: boolean) =>
-    live.send({ type: 'game', game: 'sing_guess', action: claimIt ? 'claim_singer' : 'release_singer', round_id: round.id })
+  // First to press 我來唱 sings; once chosen it can't be changed (except by the host).
+  const claim = () => live.send({ type: 'game', game: 'sing_guess', action: 'claim_singer', round_id: round.id })
   const header = (
     <div className="flex items-center justify-center gap-3 text-slate-300">
       <span className="text-lg font-bold">第 {round.number} 題</span>
@@ -87,26 +88,28 @@ export function SingGuessPlayer({ state, game, live, me }: PlayerViewProps<SGPub
           </div>
           <div className="mt-4 text-sm opacity-80">演唱者不能搶答</div>
         </div>
-        {choosing && (
-          <button className="text-sm text-slate-400 underline" onClick={() => claim(false)}>
-            我不唱了（讓隊友唱）
-          </button>
-        )}
+        <SingerRules className="w-full max-w-sm rounded-2xl bg-amber-900/40 px-4 py-3 text-sm text-amber-100" />
         {singerError && <div className="text-sm text-rose-300">{singerError}</div>}
         {round.status === 'open' && <WrongMarks round={round} teamId={me.team_id} />}
       </div>
     )
 
-  // Our team sings this one and nobody has said 我來唱 yet (or someone else did).
+  // Our team sings this one: who's singing, or a 我來唱 button until someone claims it.
   const claimBox = choosing && (
     <div className="w-full max-w-sm rounded-2xl border-2 border-dashed px-4 py-4 text-center" style={{ borderColor: me.team_color }}>
       <div className="text-lg font-black">🎤 這一題輪到你們隊唱！</div>
       <div className="mt-1 text-sm text-slate-300">
         {round.singer_player_name ? `演唱者：${round.singer_player_name}` : '隊友討論一下誰要唱，唱的人按下面的按鈕'}
       </div>
-      <button className="btn mt-3 px-6 py-3 text-lg text-white" style={{ backgroundColor: me.team_color }} onClick={() => claim(true)}>
-        {round.singer_player_name ? '換我唱' : '我來唱'}
-      </button>
+      {!round.singer_player_id && (
+        <>
+          <button className="btn mt-3 px-6 py-3 text-lg text-white" style={{ backgroundColor: me.team_color }} onClick={claim}>
+            我來唱
+          </button>
+          <div className="mt-1 text-xs text-slate-400">選了就不能改</div>
+          <SingerRules compact className="mt-3 rounded-xl bg-slate-800 px-3 py-2 text-xs text-slate-300" />
+        </>
+      )}
       {singerError && <div className="mt-2 text-sm text-rose-300">{singerError}</div>}
     </div>
   )
@@ -148,7 +151,7 @@ export function SingGuessPlayer({ state, game, live, me }: PlayerViewProps<SGPub
         {myAck && !myAck.accepted && myAck.reason === 'early' && !sent && <div className="text-amber-300">太早了！再按一次</div>}
         <WrongMarks round={round} teamId={me.team_id} />
         {choosing && !round.singer_player_id && (
-          <button className="text-sm text-slate-400 underline" onClick={() => claim(true)}>
+          <button className="text-sm text-slate-400 underline" onClick={() => confirm('確定由你來唱？選了就不能改。') && claim()}>
             🎤 我是這一題的演唱者
           </button>
         )}
@@ -192,6 +195,7 @@ export function SingGuessPlayer({ state, game, live, me }: PlayerViewProps<SGPub
   const res = round.result
   const winner = teamById(teams, res?.winner_team_id)
   const weWon = res?.winner_team_id === me.team_id
+  const weSang = round.singer_team_id === me.team_id
   return (
     <div className="flex flex-col items-center gap-5 text-center">
       {header}
@@ -203,10 +207,17 @@ export function SingGuessPlayer({ state, game, live, me }: PlayerViewProps<SGPub
           <>
             <TeamChip team={winner} /> {res.winner_player_name} 答對
             <div className={`mt-1 text-2xl font-black ${weWon ? 'text-emerald-300' : 'text-slate-300'}`}>
-              +{res.points + res.bonus}
+              +{res.points}
               {weWon && ' 🎉'}
             </div>
+            {res.bonus > 0 && singer && (
+              <div className={`mt-1 text-base ${weSang ? 'font-bold text-amber-300' : 'text-slate-400'}`}>
+                演唱加分 <TeamChip team={singer} className="text-xs" /> +{res.bonus}
+              </div>
+            )}
           </>
+        ) : res?.reason === 'cheat' ? (
+          <span className="text-rose-300">演唱者違規，本題跳過、不計分</span>
         ) : (
           '本題無人答對'
         )}

@@ -238,6 +238,11 @@ async def get_config():
 @admin_router.put("/config")
 async def put_config(body: ConfigIn):
     dp = {str(k): int(body.difficulty_points.get(str(k), 0)) for k in range(1, 6)}
+    # The singer's team gets the bonus whenever anyone answers right, so it
+    # must stay below what the answering team gets.
+    lowest = body.flat_points if body.scoring_mode == "flat" else min(dp.values())
+    if body.singer_bonus and body.singer_bonus >= lowest:
+        raise HTTPException(400, f"演唱加分必須比答對分數少（目前最低的答對分數是 {lowest}）")
     await get_pool().execute(
         """UPDATE eos_sg_config SET scoring_mode=$1, flat_points=$2, difficulty_points=$3, singer_bonus=$4,
                max_attempts=$5, reveal_media=$6, auto_pause_on_buzz=$7, singer_mode=$8, wrong_cooldown_sec=$9 WHERE id = 1""",
@@ -298,6 +303,12 @@ async def undo():
 @admin_router.post("/reveal")
 async def reveal():
     await _run(game.reveal())
+    return {"ok": True}
+
+
+@admin_router.post("/singer-cheat")
+async def singer_cheat():
+    await _run(game.singer_cheat())
     return {"ok": True}
 
 

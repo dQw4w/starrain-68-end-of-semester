@@ -50,7 +50,7 @@ export interface SGRound {
   buzz: { player_id: number; player_name: string; team_id: number } | null
   buzz_list: BuzzEntry[]
   result: {
-    reason: 'correct' | 'exhausted' | 'skipped'
+    reason: 'correct' | 'exhausted' | 'skipped' | 'cheat'
     winner_team_id: number | null
     winner_player_name: string | null
     points: number

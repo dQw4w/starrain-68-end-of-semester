@@ -182,6 +182,25 @@ function RoundCard({ round, ga, admin, live }: { round: SGRound; ga: SGAdmin; ad
             ↶ 撤銷判定
           </button>
         )}
+        {round.singer_team_id && round.result?.reason !== 'cheat' && (
+          <button
+            className="btn border border-rose-500 text-rose-300"
+            disabled={busy}
+            title="只哼旋律、說出歌名、唱的段落和耳機不同…"
+            onClick={() => {
+              const msg =
+                round.status === 'revealed'
+                  ? '判定演唱者作弊？本題改為跳過，已給的分數（含答對隊伍）全部收回。'
+                  : '判定演唱者作弊？本題直接跳過，所有隊伍本題都不得分。'
+              if (confirm(msg)) {
+                player.current?.pause()
+                void run(() => post('singer-cheat'))
+              }
+            }}
+          >
+            🚫 演唱者作弊
+          </button>
+        )}
         <button
           className="btn btn-danger ml-auto"
           disabled={busy}
@@ -241,7 +260,7 @@ function SingerEditor({ round, admin }: { round: SGRound; admin: AdminState }) {
           <option value={round.singer_player_id}>{round.singer_player_name}</option>
         )}
       </select>
-      <span className="text-xs text-slate-500">演唱者不能搶答；演唱隊伍其他人答對可得演唱加分</span>
+      <span className="text-xs text-slate-500">演唱者不能搶答；任何隊伍答對，演唱隊伍都得演唱加分</span>
     </div>
   )
 }
@@ -279,8 +298,14 @@ function RevealControls({ round, teams }: { round: SGRound; teams: Team[] }) {
         {res?.reason === 'correct' ? (
           <>
             <TeamChip team={teamById(teams, res.winner_team_id)} /> {res.winner_player_name} 答對：+{res.points}
-            {res.bonus > 0 && `（演唱加分 +${res.bonus}）`}
+            {res.bonus > 0 && (
+              <>
+                ，演唱加分 <TeamChip team={teamById(teams, round.singer_team_id)} /> +{res.bonus}
+              </>
+            )}
           </>
+        ) : res?.reason === 'cheat' ? (
+          <span className="text-rose-300">演唱者作弊，本題跳過、不計分</span>
         ) : res?.reason === 'exhausted' ? (
           '所有隊伍都答錯，自動公布'
         ) : (
@@ -460,8 +485,11 @@ function History({ ga, teams }: { ga: SGAdmin; teams: Team[] }) {
               <td className="p-1.5">
                 {h.reveal_reason === 'correct' ? (
                   <>
-                    <TeamChip team={teamById(teams, h.winner_team_id)} className="text-xs" /> {h.winner_player_name} +{h.points_awarded + h.bonus_awarded}
+                    <TeamChip team={teamById(teams, h.winner_team_id)} className="text-xs" /> {h.winner_player_name} +{h.points_awarded}
+                    {h.bonus_awarded > 0 && <span className="text-amber-300">（演唱 +{h.bonus_awarded}）</span>}
                   </>
+                ) : h.reveal_reason === 'cheat' ? (
+                  <span className="text-rose-300">演唱者作弊</span>
                 ) : h.status === 'revealed' ? (
                   <span className="text-slate-500">無人答對</span>
                 ) : (
@@ -525,7 +553,7 @@ function Settings({ cfg }: { cfg: SGConfig }) {
         )}
       </div>
       <label className="label w-56">
-        演唱加分（演唱者的隊伍答對時額外加）
+        演唱加分（任何隊伍答對，演唱隊伍就得分；要比答對分數少）
         <input className="input" type="number" value={c.singer_bonus} onChange={(e) => set('singer_bonus', num(e.target.value))} />
       </label>
       <div className="flex flex-wrap gap-4">

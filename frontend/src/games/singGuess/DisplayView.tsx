@@ -8,6 +8,7 @@ import type { Team } from '../../types'
 import type { DisplayViewProps } from '../types'
 import { cooldownLeft, hasCooldowns } from './cooldown'
 import type { RevealSong, SGPublic, SGRound } from './types'
+import { SingerRules } from './SingerRules'
 
 function useSoundCues(round: SGRound | null | undefined) {
   const prev = useRef<{ id: number; status: string; attempts: number } | null>(null)
@@ -201,6 +202,7 @@ function Reveal({ round, teams, live }: { round: SGRound; teams: Team[]; live: L
   const song = round.song
   const res = round.result
   const winner = teamById(teams, res?.winner_team_id)
+  const singer = teamById(teams, round.singer_team_id)
   return (
     <div className="grid w-full grid-cols-[3fr_2fr] items-center gap-[3vw]">
       {song ? <RevealMedia song={song} live={live} /> : <div />}
@@ -216,11 +218,15 @@ function Reveal({ round, teams, live }: { round: SGRound; teams: Team[]; live: L
           {res?.reason === 'correct' && winner ? (
             <div>
               <TeamChip team={winner} className="text-[2.2vw]" /> <b>{res.winner_player_name}</b> 答對！
-              <div className="mt-2 font-black text-emerald-300">
-                +{res.points}
-                {res.bonus > 0 && <span className="ml-3 text-amber-300">演唱加分 +{res.bonus}</span>}
-              </div>
+              <div className="mt-2 font-black text-emerald-300">+{res.points}</div>
+              {res.bonus > 0 && singer && (
+                <div className="mt-2 text-[1.8vw] text-amber-300">
+                  演唱加分 <TeamChip team={singer} className="text-[1.6vw]" /> +{res.bonus}
+                </div>
+              )}
             </div>
+          ) : res?.reason === 'cheat' ? (
+            <div className="text-rose-300">🚫 演唱者違規，本題跳過、不計分</div>
           ) : res?.reason === 'exhausted' ? (
             <div className="text-rose-300">所有隊伍都答錯了 😵</div>
           ) : (
@@ -249,6 +255,9 @@ export function SingGuessDisplay({ state, game, live }: DisplayViewProps<SGPubli
     <div className={`flex w-full flex-col items-center ${round.status === 'judging' ? 'gap-[1.5vw]' : 'gap-[2.5vw]'}`}>
       {round.status !== 'revealed' && <RoundTitle round={round} teams={teams} />}
       {round.status === 'ready' && <div className="text-[4vw] font-bold text-slate-400">準備中…</div>}
+      {round.status === 'ready' && round.singer_team_id && (
+        <SingerRules className="max-w-[60vw] rounded-2xl bg-slate-800/80 px-[2vw] py-[1.2vw] text-[1.6vw] text-slate-300" />
+      )}
       {round.status === 'open' && <OpenBanner round={round} live={live} />}
       {round.status === 'judging' && <Judging round={round} teams={teams} />}
       {round.status === 'revealed' && <Reveal round={round} teams={teams} live={live} />}

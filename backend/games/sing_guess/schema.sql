@@ -81,7 +81,7 @@ CREATE TABLE IF NOT EXISTS eos_sg_rounds (
     winner_player_name TEXT,
     points_awarded INT NOT NULL DEFAULT 0,
     bonus_awarded INT NOT NULL DEFAULT 0,
-    reveal_reason TEXT CHECK (reveal_reason IN ('correct', 'exhausted', 'skipped')),
+    reveal_reason TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     revealed_at TIMESTAMPTZ
 );
@@ -107,3 +107,21 @@ ALTER TABLE eos_sg_attempts ADD COLUMN IF NOT EXISTS song_ms BIGINT;
 -- doesn't count toward anyone's cooldown.
 ALTER TABLE eos_sg_rounds ADD COLUMN IF NOT EXISTS song_ms BIGINT NOT NULL DEFAULT 0;
 ALTER TABLE eos_sg_rounds ADD COLUMN IF NOT EXISTS clock_started_ms BIGINT;
+
+-- reveal_reason values. 'cheat' = the singer broke the singing rules: the
+-- question is skipped and nobody scores. (Replaces the original inline CHECK,
+-- whatever name it got — tables renamed from sg_* keep the old name.)
+DO $$
+DECLARE c text;
+BEGIN
+    FOR c IN SELECT conname FROM pg_constraint
+             WHERE conrelid = 'eos_sg_rounds'::regclass AND contype = 'c'
+               AND pg_get_constraintdef(oid) LIKE '%reveal_reason%'
+               AND conname <> 'eos_sg_rounds_reveal_reason_v2' LOOP
+        EXECUTE format('ALTER TABLE eos_sg_rounds DROP CONSTRAINT %I', c);
+    END LOOP;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'eos_sg_rounds_reveal_reason_v2') THEN
+        ALTER TABLE eos_sg_rounds ADD CONSTRAINT eos_sg_rounds_reveal_reason_v2
+            CHECK (reveal_reason IN ('correct', 'exhausted', 'skipped', 'cheat'));
+    END IF;
+END $$;

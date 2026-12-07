@@ -23,6 +23,9 @@ export const SongAudioPlayer = forwardRef<SongAudioHandle, { song: RevealSong | 
   const [volume, setVolume] = useState(() => Number(getPref('eos.sg.volume') ?? '1'))
   const mode: 'file' | 'youtube' | 'none' = song?.audio_url ? 'file' : song?.youtube_id ? 'youtube' : 'none'
   const start = mode === 'file' ? song!.audio_start_sec : song?.video_start_sec ?? 0
+  // 公布答案的開始秒數 (usually the chorus): a hint the host can jump to when
+  // nobody gets it from the verse.
+  const chorus = song?.reveal_start_sec ?? null
 
   useImperativeHandle(ref, () => ({
     playFromStart() {
@@ -66,6 +69,10 @@ export const SongAudioPlayer = forwardRef<SongAudioHandle, { song: RevealSong | 
     if (mode === 'file' && audio.current) audio.current.currentTime = Math.max(0, audio.current.currentTime + d)
     else yt.current?.seek(Math.max(0, (yt.current?.time() ?? 0) + d))
   }
+  const seekTo = (t: number) => {
+    if (mode === 'file' && audio.current) audio.current.currentTime = t
+    else yt.current?.seek(t)
+  }
   const toggle = () => {
     if (playing) {
       audio.current?.pause()
@@ -77,8 +84,20 @@ export const SongAudioPlayer = forwardRef<SongAudioHandle, { song: RevealSong | 
   return (
     <div className="space-y-2 rounded-xl bg-slate-900/60 p-3">
       <div className="flex items-center justify-between text-xs text-slate-400">
-        <span>{mode === 'file' ? '🎧 音檔' : '🎧 YouTube 音訊（備援，可能有廣告）'}</span>
-        <span>起點 {formatTime(start)}</span>
+        <span>
+          {mode === 'file' ? (
+            '🎧 音檔'
+          ) : (
+            <>
+              🎧 YouTube 音訊（備援，可能有廣告）
+              <span className="ml-2 text-amber-300">⚠️ 無法指定輸出裝置，會從系統預設輸出播放 — 雙螢幕時請先到題庫下載音檔</span>
+            </>
+          )}
+        </span>
+        <span>
+          起點 {formatTime(start)}
+          {chorus != null && <> · 公布答案起點（副歌）{formatTime(chorus)}</>}
+        </span>
       </div>
       {mode === 'file' ? (
         <audio
@@ -110,15 +129,14 @@ export const SongAudioPlayer = forwardRef<SongAudioHandle, { song: RevealSong | 
         <button className="btn" onClick={() => seekBy(5)}>
           +5s
         </button>
-        <button
-          className="btn"
-          onClick={() => {
-            if (mode === 'file' && audio.current) audio.current.currentTime = start
-            else yt.current?.seek(start)
-          }}
-        >
+        <button className="btn" onClick={() => seekTo(start)}>
           ⟲ 回起點
         </button>
+        {chorus != null && (
+          <button className="btn" title="跳到公布答案的開始位置（通常是副歌）" onClick={() => seekTo(chorus)}>
+            ⏭ 跳到副歌 {formatTime(chorus)}
+          </button>
+        )}
         <span className="ml-auto tabular-nums text-sm text-slate-300">
           {formatTime(time)}
           {mode === 'file' && duration > 0 && ` / ${formatTime(duration)}`}

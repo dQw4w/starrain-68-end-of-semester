@@ -98,7 +98,7 @@ async def main():
     for p in (a1, a2, b1, c1, cid):
         await p.connect()
 
-    # New round: T3 sings (Cid on stage) so Cat's correct answer earns the singer bonus.
+    # New round: T3 sings (Cid on stage); Cat (T3) answering right earns T3 the points + the singer bonus.
     r = await c.post(f"{SG}/round", json={"song_id": song, "singer_team_id": T3, "singer_player_id": cid.id}, headers=H)
     assert r.status_code == 200, r.text
     r2 = await c.post(f"{SG}/round", json={"song_id": song}, headers=H)
@@ -253,17 +253,48 @@ async def main():
     assert (await singer_action(a2, "claim_singer"))["ok"]
     await asyncio.sleep(0.3)
     assert (await c.get("/api/state")).json()["game"]["round"]["singer_player_id"] == a2.id
-    assert (await singer_action(a1, "claim_singer"))["ok"], "a teammate can take over (換我唱)"
+    # Once chosen it's final: no taking over, no stepping back.
+    assert (await singer_action(a1, "claim_singer"))["reason"] == "taken", "no 換我唱"
+    assert (await singer_action(a2, "release_singer"))["reason"] == "taken", "no 我不唱了"
     await asyncio.sleep(0.3)
-    assert (await c.get("/api/state")).json()["game"]["round"]["singer_player_id"] == a1.id
-    assert (await singer_action(a2, "release_singer"))["reason"] == "not_singer"
+    assert (await c.get("/api/state")).json()["game"]["round"]["singer_player_id"] == a2.id
     opens3 = (await c.post(f"{SG}/start", headers=H)).json()["opens_at_ms"]
     await asyncio.sleep((opens3 - now_ms()) / 1000 + 0.05)
-    assert (await a1.buzz(rid3, now_ms()))["reason"] == "singer", "whoever claimed can't buzz"
-    assert (await singer_action(a1, "release_singer"))["ok"]
-    await asyncio.sleep(0.3)
-    assert (await c.get("/api/state")).json()["game"]["round"]["singer_player_id"] is None
-    await c.post(f"{SG}/reveal", headers=H)
+    assert (await a2.buzz(rid3, now_ms()))["reason"] == "singer", "whoever claimed can't buzz"
+    # The host can still change it.
+    assert (await c.post(f"{SG}/singer", json={"team_id": T1, "player_id": a1.id}, headers=H)).status_code == 200
+    assert (await c.get("/api/state")).json()["game"]["round"]["singer_player_id"] == a1.id
+
+    # Another team answers right: they get the points, the singer's team (T1) the bonus.
+    before = {t["id"]: t["score"] for t in (await c.get("/api/state")).json()["teams"]}
+    await asyncio.sleep(0.2)
+    assert (await b1.buzz(rid3, now_ms()))["accepted"]
+    await asyncio.sleep(0.6)
+    j = (await c.post(f"{SG}/judge", json={"correct": True}, headers=H)).json()
+    assert j["points"] == 10 and j["bonus"] == 5, j
+    after = {t["id"]: t["score"] for t in (await c.get("/api/state")).json()["teams"]}
+    assert after[T2] - before[T2] == 10 and after[T1] - before[T1] == 5, (before, after)
+    # Singer cheated (noticed after the reveal): question voided, every point taken back.
+    assert (await c.post(f"{SG}/singer-cheat", headers=H)).status_code == 200
+    st = (await c.get("/api/state")).json()
+    assert st["game"]["round"]["result"]["reason"] == "cheat" and st["game"]["round"]["result"]["points"] == 0
+    assert {t["id"]: t["score"] for t in st["teams"]} == before, "cheat retracts the round's points"
+    assert (await c.post(f"{SG}/singer-cheat", headers=H)).status_code == 409
+    assert (await c.post(f"{SG}/undo", headers=H)).status_code == 409, "a cheat verdict can't be undone"
+
+    # Cheat during the song: skipped straight away.
+    song5 = (await c.post(f"{SG}/songs", json={"title": "Song5", "difficulty": 1}, headers=H)).json()["id"]
+    await c.post(f"{SG}/round", json={"song_id": song5, "singer_team_id": T2}, headers=H)
+    await c.post(f"{SG}/start", headers=H)
+    assert (await c.post(f"{SG}/singer-cheat", headers=H)).status_code == 200
+    st = (await c.get("/api/state")).json()["game"]["round"]
+    assert st["status"] == "revealed" and st["result"]["reason"] == "cheat"
+
+    # The bonus must stay below the points for a correct answer.
+    bad = {**{k: cfg[k] for k in ("scoring_mode", "flat_points", "difficulty_points", "max_attempts",
+                                   "wrong_cooldown_sec", "reveal_media", "auto_pause_on_buzz")}, "singer_mode": "team"}
+    assert (await c.put(f"{SG}/config", json={**bad, "singer_bonus": 10}, headers=H)).status_code == 400, "bonus == lowest points"
+    assert (await c.put(f"{SG}/config", json={**bad, "singer_bonus": 9}, headers=H)).status_code == 200
     await c.put(f"{SG}/config", json={**{k: cfg[k] for k in ("scoring_mode", "flat_points", "difficulty_points", "singer_bonus",
                                                              "max_attempts", "wrong_cooldown_sec", "reveal_media", "auto_pause_on_buzz")},
                                       "singer_mode": "rotate"}, headers=H)
