@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useTicker, type Live } from '../../lib/live'
 import type { PlayerViewProps } from '../types'
 import { fmtElapsed, fmtSeconds, type DGPrivate, type DGPublic, type DGQuestion, type DGTeam } from './types'
+import { DrawRules } from './DrawRules'
 
 const ACK_TEXT: Record<string, string> = {
   empty: '請輸入答案',
@@ -32,6 +33,30 @@ export function DrawGuessPlayer({ game, live, me }: PlayerViewProps<DGPublic>) {
     </div>
   )
 
+  // The guesser must know at a glance: first thing on the screen.
+  const guesserBanner = isGuesser && (
+    <div className="w-full animate-pop rounded-3xl px-5 py-5 text-white shadow-2xl" style={{ backgroundColor: me.team_color }}>
+      <div className="text-5xl">🙈</div>
+      <div className="mt-1 text-3xl font-black">你是這一題的猜題者！</div>
+      <div className="mt-2 text-sm opacity-90">
+        {q.status === 'ready'
+          ? '開始後不要看隊友的手機，只能看自己隊的畫，不能偷看別隊的。隊友畫完後，在這裡輸入答案。'
+          : '不要看隊友的手機，只能看自己隊的畫，不能偷看別隊的。隊友畫完後在下面輸入答案'}
+      </div>
+    </div>
+  )
+
+  // Guesser: banner pinned to the top of the screen, the rest centred below it.
+  const withBanner = (children: React.ReactNode) =>
+    isGuesser ? (
+      <div className="flex w-full max-w-sm flex-1 flex-col items-center gap-5 text-center">
+        {guesserBanner}
+        <div className="flex w-full flex-1 flex-col items-center justify-center gap-5">{children}</div>
+      </div>
+    ) : (
+      <div className="flex w-full max-w-sm flex-col items-center gap-5 text-center">{children}</div>
+    )
+
   if (q.status === 'revealed')
     return (
       <div className="flex w-full max-w-sm flex-col items-center gap-4 text-center">
@@ -44,25 +69,31 @@ export function DrawGuessPlayer({ game, live, me }: PlayerViewProps<DGPublic>) {
     )
 
   if (q.status === 'ready')
-    return (
-      <div className="flex w-full max-w-sm flex-col items-center gap-5 text-center">
+    return withBanner(
+      <>
         {header}
         {isGuesser ? (
-          <Center emoji="🙈" title="你是這一題的猜題者！" sub="開始後不要看隊友的手機。隊友畫完後，在這裡輸入答案。" />
+          <>
+            <div className="text-slate-400">等待主持人開始…</div>
+            <DrawRules className="w-full rounded-2xl bg-amber-900/40 px-4 py-3 text-sm text-amber-100" />
+          </>
         ) : (
-          <Center emoji="🖍️" title="準備作畫" sub={`猜題者：${team.guesser_name ?? '（未指定）'}。題目開始後會顯示在這裡。`} />
+          <>
+            <Center emoji="🖍️" title="準備作畫" sub={`猜題者：${team.guesser_name ?? '（未指定）'}。題目開始後會顯示在這裡。`} />
+            <DrawRules className="w-full rounded-2xl bg-amber-900/40 px-4 py-3 text-sm text-amber-100" />
+          </>
         )}
-      </div>
+      </>,
     )
 
   // active
-  return (
-    <div className="flex w-full max-w-sm flex-col items-center gap-5 text-center">
+  return withBanner(
+    <>
       {header}
       {isGuesser ? <GuessBox q={q} team={team} live={live} /> : <WordCard word={mine?.word} guesser={team.guesser_name} />}
       {team.status !== 'guessing' && !isGuesser && <Result team={team} />}
       <TeamGuesses mine={mine} />
-    </div>
+    </>,
   )
 }
 
@@ -77,6 +108,7 @@ function WordCard({ word, guesser }: { word?: string | null; guesser: string | n
         一人一筆，輪流畫！
         <div className="text-sm text-slate-400">猜題者：{guesser ?? '（未指定）'}</div>
       </div>
+      <DrawRules className="w-full rounded-2xl bg-amber-900/40 px-4 py-3 text-sm text-amber-100" />
     </>
   )
 }
@@ -122,7 +154,6 @@ function GuessBox({ q, team, live }: { q: DGQuestion; team: DGTeam; live: Live }
   }
   return (
     <form onSubmit={submit} className="w-full space-y-3">
-      <div className="text-2xl font-black">🙈 你是猜題者</div>
       <input
         className="input py-4 text-center text-2xl"
         value={text}
@@ -145,13 +176,24 @@ function Result({ team }: { team: DGTeam }) {
     return (
       <div className="w-full animate-pop rounded-2xl bg-emerald-600 px-6 py-6 text-white">
         <div className="text-3xl font-black">🎉 答對了！</div>
-        <div className="mt-1">
-          第 {team.rank} 名・第 {team.attempt_no} 次猜中・{fmtSeconds(team.correct_after_ms)}
-        </div>
-        <div className="mt-1 text-2xl font-black">
-          +{team.points + team.bonus}
-          {team.bonus > 0 && <span className="ml-2 text-base font-normal">（含速度 +{team.bonus}）</span>}
-        </div>
+        {team.held ? (
+          <>
+            <div className="mt-1">
+              第 {team.attempt_no} 次猜中・{fmtSeconds(team.correct_after_ms)}
+            </div>
+            <div className="mt-2 text-sm opacity-90">⏳ 還有其他隊的答案在等主持人判定，判定完會公布名次與分數</div>
+          </>
+        ) : (
+          <>
+            <div className="mt-1">
+              第 {team.rank} 名・第 {team.attempt_no} 次猜中・{fmtSeconds(team.correct_after_ms)}
+            </div>
+            <div className="mt-1 text-2xl font-black">
+              +{team.points + team.bonus}
+              {team.bonus > 0 && <span className="ml-2 text-base font-normal">（含速度 +{team.bonus}）</span>}
+            </div>
+          </>
+        )}
       </div>
     )
   if (team.status === 'dq') return <div className="w-full rounded-2xl bg-rose-900/60 px-6 py-6 text-2xl font-black text-rose-200">🚫 本題 DQ（0 分）</div>

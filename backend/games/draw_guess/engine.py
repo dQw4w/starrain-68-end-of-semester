@@ -15,6 +15,11 @@ on their phone (max_attempts per question).
   ranking).
 - Scores are recomputed from scratch ("settled") after every change, so
   late judgments, DQs and undos always leave the scoreboard consistent.
+- While a guess waits for the host, a team that got it right *after* that
+  guess was submitted is "held": its rank (and so its points) could still
+  change if the waiting guess turns out right, so its points are neither
+  shown nor added to the scoreboard until every such guess is judged. Teams
+  that finished before any waiting guess can't be overtaken and keep theirs.
 
 The word is never in the public snapshot (projector + every phone) until the
 reveal; drawers get it via private_states().
@@ -93,7 +98,7 @@ def evaluate(
         else:
             status = "guessing"
         e = {"status": status, "guesses": gs, "wrong": wrong, "pending": pending,
-             "attempt_no": None, "correct_ms": None, "rank": None, "points": 0, "bonus": 0}
+             "attempt_no": None, "correct_ms": None, "rank": None, "points": 0, "bonus": 0, "held": False}
         if status == "correct":
             e["attempt_no"] = correct_idx + 1
             e["correct_ms"] = gs[correct_idx]["submitted_ms"]
@@ -105,6 +110,14 @@ def evaluate(
     for i, t in enumerate(finishers):
         out[t]["rank"] = i + 1
         out[t]["bonus"] = rank_bonus[i] if i < len(rank_bonus) else 0
+    # A guess still waiting for the host could, if right, rank ahead of every
+    # team that finished at or after the moment it was submitted.
+    waiting = [g["submitted_ms"] for g in guesses
+               if g["verdict"] == "pending" and out.get(g["team_id"], {}).get("status") != "dq"]
+    if waiting:
+        first_waiting = min(waiting)
+        for t in finishers:
+            out[t]["held"] = out[t]["correct_ms"] >= first_waiting
     return out
 
 
@@ -177,9 +190,12 @@ class DrawGuessGame(GameModule):
                 "attempts": attempts,
                 "attempt_no": e["attempt_no"],
                 "correct_after_ms": e["correct_ms"] - started if e["correct_ms"] and started else None,
-                "rank": e["rank"],
-                "points": e["points"],
-                "bonus": e["bonus"],
+                # Held (see module doc): the host sees the provisional numbers,
+                # everyone else only that the team got it.
+                "held": e["held"],
+                "rank": None if e["held"] and not full else e["rank"],
+                "points": 0 if e["held"] and not full else e["points"],
+                "bonus": 0 if e["held"] and not full else e["bonus"],
             })
         return {
             "id": q["id"],
@@ -272,6 +288,8 @@ class DrawGuessGame(GameModule):
         note = f"第{q['number']}題 {q['word']}"
         for t in teams:
             e = ev[t["id"]]
+            if e["held"]:  # released once the waiting guesses are judged
+                continue
             if e["points"]:
                 await scores.award(t["id"], KEY, e["points"], "correct", ref, f"{note}（第{e['attempt_no']}次猜中）", conn)
             if e["bonus"]:

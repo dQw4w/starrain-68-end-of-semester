@@ -168,9 +168,14 @@ function TeamRow({ t, q, admin }: { t: DGTeam; q: DGQuestion; admin: AdminState 
           {t.status === 'correct' ? `✔ 第 ${t.rank} 名（第 ${t.attempt_no} 次・${fmtSeconds(t.correct_after_ms)}）` : STATUS_TEXT[t.status]}
         </span>
         {(t.points > 0 || t.bonus > 0) && (
-          <span className="font-black text-emerald-300">
+          <span className={`font-black ${t.held ? 'text-slate-400' : 'text-emerald-300'}`}>
             +{t.points}
-            {t.bonus > 0 && <span className="text-amber-300"> +{t.bonus}</span>}
+            {t.bonus > 0 && <span className={t.held ? '' : 'text-amber-300'}> +{t.bonus}</span>}
+            {t.held && (
+              <span className="ml-1 text-xs font-bold text-amber-300" title="有更早送出的答案還沒判定，名次可能會變；判定完才公布、才計分">
+                ⏳ 暫不公布
+              </span>
+            )}
           </span>
         )}
         <span className="ml-auto flex flex-wrap gap-2 text-sm">

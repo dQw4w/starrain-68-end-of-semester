@@ -5,6 +5,7 @@ import { sfx } from '../../lib/sfx'
 import type { Team } from '../../types'
 import type { DisplayViewProps } from '../types'
 import { fmtElapsed, fmtSeconds, STATUS_TEXT, type DGPublic, type DGQuestion, type DGTeam } from './types'
+import { DrawRules } from './DrawRules'
 
 /** Projector. Never shows the word before the reveal (guessers can see the screen). */
 export function DrawGuessDisplay({ state, game, live }: DisplayViewProps<DGPublic>) {
@@ -12,14 +13,14 @@ export function DrawGuessDisplay({ state, game, live }: DisplayViewProps<DGPubli
   useSoundCues(q)
   if (!q)
     return (
-      <div className="flex flex-col items-center gap-[2vw] text-center">
-        <div className="text-[8vw]">✏️</div>
-        <div className="text-[5vw] font-black">你畫我猜</div>
-        <ul className="space-y-[0.6vw] text-[2vw] text-slate-300">
-          <li>隊友輪流畫，一人只能畫一筆</li>
-          <li>猜題者看不到題目，用手機輸入答案</li>
+      <div className="flex flex-col items-center gap-[1.5vw] text-center">
+        <div className="text-[5vw] leading-none">✏️</div>
+        <div className="text-[4.5vw] font-black leading-tight">你畫我猜</div>
+        <ul className="space-y-[0.5vw] text-[1.9vw] text-slate-300">
+          <li>隊友輪流畫，猜題者看不到題目，用手機輸入答案</li>
           <li>越少次、越快猜中，分數越高</li>
         </ul>
+        <DrawRules className="rounded-2xl bg-amber-900/40 px-[2vw] py-[1.2vw] text-[2vw] text-amber-100" />
       </div>
     )
   return <QuestionView q={q} teams={state.teams} live={live} />
@@ -41,6 +42,9 @@ function QuestionView({ q, teams, live }: { q: DGQuestion; teams: Team[]; live: 
           </span>
         )}
       </div>
+      {q.status === 'ready' && (
+        <DrawRules className="rounded-2xl bg-amber-900/40 px-[2vw] py-[1vw] text-[1.6vw] text-amber-100" />
+      )}
       <div className={`grid w-full gap-[1.5vw] ${cols}`}>
         {q.teams.map((t) => (
           <TeamCard key={t.team_id} t={t} team={teamById(teams, t.team_id)} q={q} />
@@ -80,7 +84,9 @@ function TeamCard({ t, team, q }: { t: DGTeam; team?: Team | null; q: DGQuestion
         <Dots t={t} max={q.max_attempts} />
         <div className={`text-[2.2vw] font-black ${statusColor(t)}`}>
           {t.status === 'correct'
-            ? `✔ 第 ${t.rank} 名`
+            ? t.held
+              ? '✔ 答對！'
+              : `✔ 第 ${t.rank} 名`
             : t.status === 'dq'
               ? '🚫 DQ'
               : q.status === 'ready'
@@ -92,10 +98,14 @@ function TeamCard({ t, team, q }: { t: DGTeam; team?: Team | null; q: DGQuestion
         {t.status === 'correct' && (
           <div className="text-[1.5vw] text-slate-300">
             第 {t.attempt_no} 次猜中・{fmtSeconds(t.correct_after_ms)}
-            <div className="text-[2vw] font-black text-emerald-300">
-              +{t.points}
-              {t.bonus > 0 && <span className="ml-[0.6vw] text-amber-300">速度 +{t.bonus}</span>}
-            </div>
+            {t.held ? (
+              <div className="text-[1.4vw] font-bold text-amber-300">⏳ 等其他答案判定完，再公布名次與分數</div>
+            ) : (
+              <div className="text-[2vw] font-black text-emerald-300">
+                +{t.points}
+                {t.bonus > 0 && <span className="ml-[0.6vw] text-amber-300">速度 +{t.bonus}</span>}
+              </div>
+            )}
           </div>
         )}
         {revealed && t.attempts.length > 0 && (

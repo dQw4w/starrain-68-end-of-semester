@@ -25,6 +25,9 @@ export interface DGTeam {
   rank: number | null
   points: number
   bonus: number
+  /** Got it right, but a guess submitted earlier is still waiting for the
+   *  host: rank and points aren't released yet (hidden from public views). */
+  held: boolean
 }
 
 export interface DGQuestion {

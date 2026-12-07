@@ -127,16 +127,29 @@ async def main():
     # Red: exact match (spaces/case ignored) -> auto correct, AFTER blue's submission.
     assert (await a1.guess(qid, " 長 頸 鹿 "))["reason"] == "correct"
     assert (await a1.guess(qid, "長頸鹿"))["reason"] == "correct", "already done"
+    # Blue's earlier guess is still waiting: red's rank (and points) could
+    # change, so they're held back -- not public, not on the scoreboard.
+    await settle()
+    pub_red = next(t for t in (await c.get("/api/state")).json()["game"]["question"]["teams"] if t["team_id"] == T[0])
+    assert pub_red["status"] == "correct" and pub_red["held"], pub_red
+    assert pub_red["rank"] is None and pub_red["points"] == 0 and pub_red["bonus"] == 0, pub_red
+    adm_red = next(t for t in (await question())["teams"] if t["team_id"] == T[0])
+    assert adm_red["held"] and adm_red["points"] == 30, "host still sees the provisional numbers"
+    assert (await team_scores())[T[0]] == 0, "held points aren't on the scoreboard yet"
     # Host judges blue's earlier guess correct -> blue ranks FIRST (submission time wins).
     q = await question()
     blue_guess = next(t for t in q["teams"] if t["team_id"] == T[1])["attempts"][0]["id"]
     await post("/judge", {"guess_id": blue_guess, "correct": True})
     s = await team_scores()
     assert s[T[1]] == 30 + 15 and s[T[0]] == 30 + 10, s
+    pub_red = next(t for t in (await c.get("/api/state")).json()["game"]["question"]["teams"] if t["team_id"] == T[0])
+    assert not pub_red["held"] and pub_red["rank"] == 2 and pub_red["points"] == 30, "released once judged"
     assert (await question())["status"] == "active", "green is still playing -> answer stays hidden"
     # Green: alias? no — 2 wrong, then correct on 3rd -> 10 + 5.
     for txt in ("馬", "斑馬"):
         assert (await c1.guess(qid, txt))["reason"] == "pending"
+        # Red and blue finished before green's waiting guess: can't be overtaken, stay released.
+        assert await team_scores() == {T[0]: 40, T[1]: 45, T[2]: 0}
         q = await question()
         gid = next(t for t in q["teams"] if t["team_id"] == T[2])["attempts"][-1]["id"]
         await post("/judge", {"guess_id": gid, "correct": False})
