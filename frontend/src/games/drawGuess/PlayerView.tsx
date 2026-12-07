@@ -146,6 +146,7 @@ function GuessBox({ q, team, live }: { q: DGQuestion; team: DGTeam; live: Live }
   if (timeUp) return <Center emoji="⏰" title="時間到！" />
 
   const left = q.max_attempts - team.attempts.length
+  const lastWrong = team.attempts[team.attempts.length - 1]?.verdict === 'wrong'
   const submit = (e: React.FormEvent) => {
     e.preventDefault()
     const t = text.trim()
@@ -156,6 +157,12 @@ function GuessBox({ q, team, live }: { q: DGQuestion; team: DGTeam; live: Live }
   }
   return (
     <form onSubmit={submit} className="w-full space-y-3">
+      {lastWrong && (
+        <div key={team.attempts.length} className="w-full animate-pop rounded-2xl bg-rose-600/90 px-5 py-4 text-white">
+          <div className="text-2xl font-black">😢 很可惜你猜錯了！</div>
+          <div className="mt-1 text-sm opacity-90">再試一次（還有 {left} 次機會）</div>
+        </div>
+      )}
       <input
         className="input block w-full min-w-0 py-4 text-center text-2xl"
         value={text}
