@@ -64,9 +64,10 @@ export function SingGuessPlayer({ state, game, live, me }: PlayerViewProps<SGPub
   // First to press 我來唱 sings; once chosen it can't be changed (except by the host).
   const claim = () => live.send({ type: 'game', game: 'sing_guess', action: 'claim_singer', round_id: round.id })
   const header = (
-    <div className="flex items-center justify-center gap-3 text-slate-300">
+    <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-slate-300">
       <span className="text-lg font-bold">第 {round.number} 題</span>
       <Stars value={round.difficulty} className="text-xl" />
+      {round.language && <span className="rounded-full bg-slate-700 px-3 py-0.5 text-lg font-black text-white">{round.language}</span>}
       {singer && round.status !== 'revealed' && (
         <span className="text-sm">
           演唱 <TeamChip team={singer} className="text-xs" /> {round.singer_player_name}

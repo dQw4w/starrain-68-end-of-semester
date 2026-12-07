@@ -29,7 +29,12 @@ function RoundTitle({ round, teams }: { round: SGRound; teams: Team[] }) {
   return (
     <div className="flex flex-col items-center gap-[1vw]">
       <div className="text-[3vw] font-bold text-slate-300">第 {round.number} 題</div>
-      <Stars value={round.difficulty} className="text-[5vw] leading-none" />
+      <div className="flex items-center gap-[2vw]">
+        <Stars value={round.difficulty} className="text-[5vw] leading-none" />
+        {round.language && (
+          <span className="rounded-full bg-slate-700/80 px-[1.6vw] py-[0.4vw] text-[3vw] font-black leading-tight text-white">{round.language}</span>
+        )}
+      </div>
       {singer && (
         <div className="text-[2vw] text-slate-300">
           演唱：<TeamChip team={singer} className="text-[2vw]" />

@@ -111,11 +111,16 @@ async def main():
     rnd = st["game"]["round"]
     assert rnd["status"] == "ready" and rnd["song"] is None, "answer must not leak before reveal"
     assert "小幸運" not in json.dumps(st, ensure_ascii=False), "title must not leak in public state"
+    assert rnd["language"] is None and "華語" not in json.dumps(st, ensure_ascii=False), \
+        "language hidden while 準備中 (teams would pick their singer by it)"
     rid = rnd["id"]
     assert rnd["singer_player_id"] == cid.id and rnd["singer_player_name"] == "Cid"
 
     # Early buzz is rejected.
     opens = (await c.post(f"{SG}/start", headers=H)).json()["opens_at_ms"]
+    await asyncio.sleep(0.1)
+    assert a1.state["game"]["round"]["language"] == "華語", "language shown once the song plays (instant patch)"
+    assert (await c.get("/api/state")).json()["game"]["round"]["language"] == "華語"
     ack = await a1.buzz(rid, now_ms())
     assert ack["reason"] == "early", ack
     await asyncio.sleep((opens - now_ms()) / 1000 + 0.05)

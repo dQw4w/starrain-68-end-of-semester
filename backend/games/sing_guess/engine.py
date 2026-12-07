@@ -352,6 +352,9 @@ class SingGuessGame(GameModule):
             "number": r["number"],
             "status": status,
             "difficulty": song["difficulty"] if song else None,
+            # A hint for everyone once the song plays (the title stays hidden).
+            # Not while 'ready': teams would pick their singer by language.
+            "language": (song["language"] or None) if song and status != "ready" else None,
             "singer_team_id": r["singer_team_id"],
             "singer_player_id": r["singer_player_id"],
             "singer_mode": cfg["singer_mode"],
@@ -638,13 +641,15 @@ class SingGuessGame(GameModule):
             started = now_ms()  # the host's click also starts the headphone audio
             opens_at = started + BUZZ_OPEN_DELAY_MS
             round_id = r["id"]
+            song = await self._song(r["song_id"])
+            language = (song["language"] or None) if song else None
             self._clear_buzz()
 
             def opened(pub: dict) -> bool:
                 rnd = (pub.get("game") or {}).get("round") if pub.get("active_game") == KEY else None
                 if not rnd or rnd["id"] != round_id or rnd["status"] != "ready":
                     return False
-                rnd.update(status="open", opens_at_ms=opens_at,
+                rnd.update(status="open", opens_at_ms=opens_at, language=language,
                            song_clock={"base_ms": 0, "started_ms": started})
                 return True
 

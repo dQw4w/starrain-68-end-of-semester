@@ -29,6 +29,8 @@ export interface SGRound {
   number: number
   status: RoundStatus
   difficulty: number | null
+  /** The song's language: a public hint once the song plays (null while 'ready'). */
+  language: string | null
   singer_team_id: number | null
   /** The singer hears the song, so their phone can't buzz. */
   singer_player_id: number | null
