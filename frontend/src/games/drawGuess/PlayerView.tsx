@@ -65,7 +65,7 @@ export function DrawGuessPlayer({ game, live, me }: PlayerViewProps<DGPublic>) {
         <div className="text-sm text-slate-400">答案是</div>
         <div className="animate-pop text-4xl font-black">{q.word}</div>
         <Result team={team} />
-        <TeamGuesses mine={mine} />
+        <TeamGuesses mine={mine} held={team.held} />
       </div>
     )
 
@@ -93,7 +93,7 @@ export function DrawGuessPlayer({ game, live, me }: PlayerViewProps<DGPublic>) {
       {header}
       {isGuesser ? <GuessBox q={q} team={team} live={live} /> : <WordCard word={mine?.word} guesser={team.guesser_name} />}
       {team.status !== 'guessing' && !isGuesser && <Result team={team} />}
-      <TeamGuesses mine={mine} />
+      <TeamGuesses mine={mine} held={team.held} />
     </>,
   )
 }
@@ -139,7 +139,8 @@ function GuessBox({ q, team, live }: { q: DGQuestion; team: DGTeam; live: Live }
   if (team.status === 'pending')
     return (
       <div className="w-full rounded-2xl bg-amber-500/20 px-6 py-8">
-        <div className="text-3xl font-black text-amber-300">等待主持人判定…</div>
+        <div className="text-3xl font-black text-amber-300">{team.held ? '等待判定…' : '等待主持人判定…'}</div>
+        {team.held && <div className="mt-2 text-sm text-amber-100/80">{HELD_NOTE}</div>}
       </div>
     )
   if (timeUp) return <Center emoji="⏰" title="時間到！" />
@@ -188,11 +189,22 @@ function Result({ team }: { team: DGTeam }) {
     )
   if (team.status === 'dq') return <div className="w-full rounded-2xl bg-rose-900/60 px-6 py-6 text-2xl font-black text-rose-200">🚫 本題 DQ（0 分）</div>
   if (team.status === 'out') return <div className="w-full rounded-2xl bg-slate-800 px-6 py-6 text-2xl font-black text-slate-300">機會用完了 😵</div>
-  if (team.status === 'pending') return <div className="text-amber-300">等待主持人判定…</div>
+  if (team.status === 'pending')
+    return team.held ? (
+      <div className="text-amber-300">
+        等待判定…<div className="text-sm text-amber-100/80">{HELD_NOTE}</div>
+      </div>
+    ) : (
+      <div className="text-amber-300">等待主持人判定…</div>
+    )
   return <div className="text-slate-400">本題沒有猜中</div>
 }
 
-function TeamGuesses({ mine }: { mine: DGPrivate | null }) {
+// A held team's answer needs no verdict of its own (exact match); it waits
+// for another team's earlier answer to be judged.
+const HELD_NOTE = '其他隊還有答案在等主持人判定，判定完就會公布結果'
+
+function TeamGuesses({ mine, held }: { mine: DGPrivate | null; held: boolean }) {
   const guesses = mine?.team_guesses ?? []
   if (!guesses.length) return null
   return (
@@ -204,7 +216,7 @@ function TeamGuesses({ mine }: { mine: DGPrivate | null }) {
             <span className="w-5 text-slate-500">{i + 1}.</span>
             <span className="flex-1 font-bold">{g.text}</span>
             <span className={g.verdict === 'correct' ? 'text-emerald-300' : g.verdict === 'wrong' ? 'text-rose-300' : 'text-amber-300'}>
-              {g.verdict === 'correct' ? '✔' : g.verdict === 'wrong' ? '✘' : '判定中'}
+              {g.verdict === 'correct' ? '✔' : g.verdict === 'wrong' ? '✘' : held ? '等待中' : '判定中'}
             </span>
           </li>
         ))}
