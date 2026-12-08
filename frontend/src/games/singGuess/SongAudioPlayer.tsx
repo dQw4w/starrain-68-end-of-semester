@@ -4,6 +4,18 @@ import { getPref, setPref } from '../../lib/sessions'
 import { formatTime } from '../../lib/time'
 import type { RevealSong } from './types'
 
+// iPhone/iPad ignore a page's audio volume (only the device's own volume
+// buttons count), so the 音量 slider is hidden there.
+const VOLUME_SETTABLE = (() => {
+  try {
+    const a = document.createElement('audio')
+    a.volume = 0.5
+    return a.volume === 0.5
+  } catch {
+    return false
+  }
+})()
+
 export interface SongAudioHandle {
   playFromStart(): void
   pause(): void
@@ -166,7 +178,7 @@ export const SongAudioPlayer = forwardRef<SongAudioHandle, { song: RevealSong | 
           {duration > 0 && ` / ${formatTime(duration)}`}
         </span>
       </div>
-      {mode === 'file' && (
+      {mode === 'file' && VOLUME_SETTABLE && (
         <div className="flex flex-wrap items-center gap-3 text-xs text-slate-400">
           <label className="flex items-center gap-2">
             音量
