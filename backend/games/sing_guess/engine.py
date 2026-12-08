@@ -47,6 +47,7 @@ from core.rotation import next_in_rotation
 from core.state import broadcast, broadcast_soon, send_patch_soon, set_active_game
 from db import get_pool
 from games.base import GameModule
+from games.sing_guess.audiofix import repair_existing
 from storage import storage
 
 KEY = "sing_guess"
@@ -148,6 +149,12 @@ class SingGuessGame(GameModule):
     def _dirty(self) -> None:
         self._round_cache = _UNSET
         self._attempts_cache = None
+
+    async def startup(self) -> None:
+        # Background: fix YouTube's fragmented m4a files (see audiofix.py).
+        t = asyncio.get_running_loop().create_task(repair_existing(self))
+        self._warm_tasks.add(t)
+        t.add_done_callback(self._warm_tasks.discard)
 
     def invalidate_songs(self) -> None:
         self._songs.clear()

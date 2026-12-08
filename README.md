@@ -101,9 +101,10 @@ once (one per line, aliases after commas: `長頸鹿, 麒麟鹿`).
    speak; no humming just the tune), don't say the title except where it's in
    the lyrics, and sing along with what's in the headphones (no jumping to
    the chorus).
-2. **▶ 開始播放並開放搶答** starts the audio on the host laptop. The stage
-   headphones are plugged into that laptop. Buzzing opens on every phone at
-   the same moment.
+2. **▶ 開始播放並開放搶答** starts the audio on the device running /admin.
+   The stage headphones are connected to that device. Buzzing opens on every
+   phone at the same moment. The player has a seek bar the host can drag,
+   and it keeps playing while the host looks at other admin tabs.
 3. The first valid buzz pauses the headphones, if 自動暫停 is on. The
    projector shows who buzzed and their team. The host presses **✔ 答對** or
    **✘ 答錯**.
@@ -134,24 +135,13 @@ current question, including its points. **刪除本題** removes the question so
 the song counts as unplayed again. **公布答案（跳過）** skips the question.
 **總覽 → 手動調整** adds or removes points by hand.
 
-### One laptop, two screens
+### Devices
 
-The host laptop can run both pages: **/admin** on the laptop screen and
-**/display** in a second Chrome window, full screen on the HDMI projector.
-
-1. Connect the Bluetooth headphones first, then set the Mac's sound output
-   to **HDMI** (Control Center → Sound). macOS switches the output to Bluetooth
-   whenever the headphones connect, so check it again after reconnecting.
-2. On /admin, under the song player, click **選擇輸出裝置（耳機）** and choose
-   the headphones. Chrome asks for microphone permission once; that's only to
-   list the device names. The choice is remembered.
-
-The projector page (MV, cover audio, sound effects) plays to the system
-output (HDMI), and the headphone audio goes to the device you picked. A
-YouTube video can't be sent to a chosen device, so a song without an
-uploaded audio file would play its headphone audio through the projector.
-Download audio files for every song first (the admin player warns about
-this). Device choice needs Chrome or Edge, on `localhost` or https.
+Run **/admin** on its own device (laptop, tablet or phone) with the stage
+headphones connected to it. The song audio plays through that device's
+normal sound output. Run **/display** full screen on the computer connected
+to the projector. Its sound (MV, cover audio, sound effects) goes to the
+projector speakers.
 
 ### Song library
 
@@ -164,6 +154,11 @@ uploaded file, the headphones play the YouTube audio instead (an ad may play
 
 A song with a YouTube link but no file shows **⬇ 從 YouTube 下載音檔**. The
 server downloads the audio track with yt-dlp and stores it like an upload.
+YouTube serves audio as a fragmented m4a, which Safari and iPhone/iPad
+read as twice the song's length (minutes of silence at the end). The
+server therefore converts every downloaded or uploaded m4a to a normal m4a
+with ffmpeg (no re-encoding, so no quality loss). Files stored before this
+fix are converted once in the background after the server starts.
 **⬇ 從 YouTube 補齊音檔** in the library toolbar does the same for every
 such song, one at a time. YouTube sometimes blocks cloud servers ("Sign in
 to confirm you're not a bot"). If that happens on Render, give it YouTube cookies:

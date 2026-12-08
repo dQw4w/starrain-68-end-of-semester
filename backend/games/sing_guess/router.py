@@ -9,6 +9,7 @@ from config import MAX_UPLOAD_BYTES
 from core.state import broadcast
 from db import get_pool
 from games.sing_guess.engine import GameError, game, parse_youtube_id
+from games.sing_guess.audiofix import normalize
 from games.sing_guess.ytaudio import YtAudioError, fetch_youtube_audio
 from storage import storage
 
@@ -116,6 +117,10 @@ async def upload_audio(song_id: int, file: UploadFile = File(...)):
 
 
 async def _store_audio(song_id: int, data: bytes, filename: str, ctype: str, old_path: str | None) -> dict:
+    # Fragmented m4a (YouTube's format) plays twice as long on Apple devices.
+    fixed = await normalize(data)
+    if fixed is not data:
+        data, ctype, filename = fixed, "audio/mp4", "audio.m4a"
     path = storage.new_path(f"songs/{song_id}", filename)
     try:
         await storage.upload(path, data, ctype)

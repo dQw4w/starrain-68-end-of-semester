@@ -10,4 +10,5 @@ export const singGuess: GameFrontend = {
   DisplayView: SingGuessDisplay,
   PlayerView: SingGuessPlayer,
   AdminPanel: SingGuessAdmin,
+  keepAdminMounted: true, // the headphone audio player lives in it
 }

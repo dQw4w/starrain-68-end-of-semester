@@ -32,7 +32,10 @@ export function SingGuessAdmin({ admin, gameAdmin, live }: AdminPanelProps<SGAdm
           </button>
         ))}
       </div>
-      {tab === 'control' && <Control admin={admin} ga={gameAdmin} pub={pub} live={live} />}
+      {/* Stays mounted on the other tabs so the headphone audio keeps playing. */}
+      <div className={tab === 'control' ? '' : 'hidden'}>
+        <Control admin={admin} ga={gameAdmin} pub={pub} live={live} />
+      </div>
       {tab === 'library' && <SongLibrary refreshKey={gameAdmin.song_count} />}
       {tab === 'settings' && <Settings cfg={gameAdmin.config} />}
     </div>

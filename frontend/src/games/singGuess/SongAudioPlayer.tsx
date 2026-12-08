@@ -20,6 +20,8 @@ export const SongAudioPlayer = forwardRef<SongAudioHandle, { song: RevealSong | 
   const [time, setTime] = useState(0)
   const [duration, setDuration] = useState(0)
   const [playing, setPlaying] = useState(false)
+  // Seek-bar position while the host is dragging it (null = follow playback).
+  const [drag, setDrag] = useState<number | null>(null)
   const [volume, setVolume] = useState(() => Number(getPref('eos.sg.volume') ?? '1'))
   const mode: 'file' | 'youtube' | 'none' = song?.audio_url ? 'file' : song?.youtube_id ? 'youtube' : 'none'
   const start = song?.video_start_sec ?? 0 // one 起始時間 for the file and YouTube
@@ -52,6 +54,7 @@ export const SongAudioPlayer = forwardRef<SongAudioHandle, { song: RevealSong | 
     if (mode !== 'youtube') return
     const id = window.setInterval(() => {
       setTime(yt.current?.time() ?? 0)
+      setDuration(yt.current?.duration() ?? 0)
       setPlaying(yt.current?.playing() ?? false)
     }, 400)
     return () => window.clearInterval(id)
@@ -73,6 +76,12 @@ export const SongAudioPlayer = forwardRef<SongAudioHandle, { song: RevealSong | 
     if (mode === 'file' && audio.current) audio.current.currentTime = t
     else yt.current?.seek(t)
   }
+  function commitDrag() {
+    if (drag == null) return
+    seekTo(drag)
+    setTime(drag)
+    setDrag(null)
+  }
   const toggle = () => {
     if (playing) {
       audio.current?.pause()
@@ -85,14 +94,7 @@ export const SongAudioPlayer = forwardRef<SongAudioHandle, { song: RevealSong | 
     <div className="space-y-2 rounded-xl bg-slate-900/60 p-3">
       <div className="flex items-center justify-between text-xs text-slate-400">
         <span>
-          {mode === 'file' ? (
-            '🎧 音檔'
-          ) : (
-            <>
-              🎧 YouTube 音訊（備援，可能有廣告）
-              <span className="ml-2 text-amber-300">⚠️ 無法指定輸出裝置，會從系統預設輸出播放 — 雙螢幕時請先到題庫下載音檔</span>
-            </>
-          )}
+          {mode === 'file' ? '🎧 音檔' : '🎧 YouTube 音訊（備援，可能有廣告；建議到題庫下載音檔）'}
         </span>
         <span>
           起點 {formatTime(start)}
@@ -137,9 +139,31 @@ export const SongAudioPlayer = forwardRef<SongAudioHandle, { song: RevealSong | 
             ⏭ 跳到副歌 {formatTime(chorus)}
           </button>
         )}
-        <span className="ml-auto tabular-nums text-sm text-slate-300">
-          {formatTime(time)}
-          {mode === 'file' && duration > 0 && ` / ${formatTime(duration)}`}
+      </div>
+      <div className="flex items-center gap-3">
+        <input
+          type="range"
+          aria-label="播放位置"
+          className="min-w-0 flex-1 accent-indigo-400"
+          min={0}
+          max={duration > 0 ? duration : 1}
+          step={0.1}
+          value={Math.min(drag ?? time, duration || 1)}
+          disabled={!(duration > 0)}
+          onChange={(e) => {
+            const t = Number(e.target.value)
+            setDrag(t)
+            // The file seeks live so the host hears where they are; YouTube
+            // seeks on release (each seek there re-buffers).
+            if (mode === 'file' && audio.current) audio.current.currentTime = t
+          }}
+          onPointerUp={commitDrag}
+          onKeyUp={commitDrag}
+          onBlur={commitDrag}
+        />
+        <span className="shrink-0 tabular-nums text-sm text-slate-300">
+          {formatTime(drag ?? time)}
+          {duration > 0 && ` / ${formatTime(duration)}`}
         </span>
       </div>
       {mode === 'file' && (
@@ -148,58 +172,8 @@ export const SongAudioPlayer = forwardRef<SongAudioHandle, { song: RevealSong | 
             音量
             <input type="range" min={0} max={1} step={0.05} value={volume} onChange={(e) => setVolume(Number(e.target.value))} />
           </label>
-          <OutputPicker audio={audio} srcKey={song.audio_url ?? ''} />
         </div>
       )}
     </div>
   )
 })
-
-/** Chrome/Edge: route the headphone audio to a specific output device. */
-function OutputPicker({ audio, srcKey }: { audio: React.RefObject<HTMLAudioElement>; srcKey: string }) {
-  const [devices, setDevices] = useState<MediaDeviceInfo[]>([])
-  const [sink, setSink] = useState(() => getPref('eos.sg.sink') ?? '')
-  const supported = typeof (HTMLMediaElement.prototype as any).setSinkId === 'function'
-
-  useEffect(() => {
-    if (!supported || !audio.current || !sink) return
-    ;(audio.current as any).setSinkId(sink).catch(() => setSink(''))
-  }, [sink, supported, audio, srcKey])
-
-  if (!supported) return null
-  const load = async () => {
-    let list = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audiooutput')
-    if (list.every((d) => !d.label)) {
-      // Labels are hidden until the page has a media permission.
-      try {
-        const s = await navigator.mediaDevices.getUserMedia({ audio: true })
-        s.getTracks().forEach((t) => t.stop())
-        list = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audiooutput')
-      } catch {
-        /* keep unlabeled list */
-      }
-    }
-    setDevices(list)
-  }
-  return devices.length ? (
-    <select
-      className="input py-0.5 text-xs"
-      value={sink}
-      onChange={(e) => {
-        setSink(e.target.value)
-        setPref('eos.sg.sink', e.target.value)
-      }}
-    >
-      <option value="">系統預設輸出</option>
-      {devices.map((d, i) => (
-        <option key={d.deviceId} value={d.deviceId}>
-          {d.label || `輸出裝置 ${i + 1}`}
-        </option>
-      ))}
-    </select>
-  ) : (
-    <button className="underline" onClick={() => void load()}>
-      選擇輸出裝置（耳機）
-    </button>
-  )
-}

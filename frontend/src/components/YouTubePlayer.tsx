@@ -6,6 +6,7 @@ export interface YouTubeHandle {
   pause(): void
   seek(sec: number): void
   time(): number
+  duration(): number
   playing(): boolean
   setMuted(m: boolean): void
 }
@@ -70,6 +71,7 @@ export const YouTubePlayer = forwardRef<YouTubeHandle, Props>(function YouTubePl
     },
     seek: (sec) => whenReady(() => playerRef.current!.seekTo(sec, true)),
     time: () => (readyRef.current ? playerRef.current!.getCurrentTime() : 0),
+    duration: () => (readyRef.current ? playerRef.current!.getDuration() : 0),
     playing: () => (readyRef.current ? playerRef.current!.getPlayerState() === PLAYING : false),
     setMuted: (m) => {
       userMuted.current = m

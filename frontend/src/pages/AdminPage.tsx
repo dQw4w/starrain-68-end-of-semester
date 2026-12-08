@@ -44,9 +44,12 @@ function AdminShell({ token }: { token: string }) {
   const live = useLive('admin', token, clearAdminToken)
   const admin = live.adminState
   const [tab, setTabState] = useState(() => getPref('eos.admin.tab') ?? 'overview')
+  // Game tabs opened so far (see keepAdminMounted).
+  const [opened, setOpened] = useState(() => new Set([tab]))
   const setTab = (t: string) => {
     setTabState(t)
     setPref('eos.admin.tab', t)
+    setOpened((o) => (o.has(t) ? o : new Set(o).add(t)))
   }
 
   const gameTabs = (admin?.games ?? []).filter((g) => GAME_FRONTENDS[g.key])
@@ -99,11 +102,22 @@ function AdminShell({ token }: { token: string }) {
         <div className="text-slate-400">連線中…</div>
       ) : tab === 'teams' ? (
         <TeamsPlayers admin={admin} />
-      ) : activeGame ? (
+      ) : activeGame?.keepAdminMounted ? null /* rendered below */ : activeGame ? (
         <activeGame.AdminPanel admin={admin} gameAdmin={(admin.games_admin[tab] as any) ?? null} live={live} />
       ) : (
         <Overview admin={admin} />
       )}
+      {/* Panels that must survive tab switches (sing_guess's headphone audio):
+          mounted once opened, then only hidden. */}
+      {admin &&
+        gameTabs
+          .map((g) => GAME_FRONTENDS[g.key])
+          .filter((g) => g.keepAdminMounted && (g.key === tab || opened.has(g.key)))
+          .map((g) => (
+            <div key={g.key} className={g.key === tab ? '' : 'hidden'}>
+              <g.AdminPanel admin={admin} gameAdmin={(admin.games_admin[g.key] as any) ?? null} live={live} />
+            </div>
+          ))}
     </div>
   )
 }

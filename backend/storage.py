@@ -112,6 +112,20 @@ class Storage:
         if r.status_code >= 300:
             raise RuntimeError(f"Supabase upload failed ({r.status_code}): {r.text[:300]}")
 
+    async def read(self, path: str) -> bytes | None:
+        """The stored file's bytes, or None if it isn't there."""
+        if not self.remote:
+            data = await get_pool().fetchval("SELECT data FROM eos_media WHERE path = $1", path)
+            if data is not None:
+                return bytes(data)
+            file = MEDIA_DIR / path
+            return file.read_bytes() if file.is_file() else None
+        r = await self.client.get(f"/object/{SUPABASE_BUCKET}/{quote(path)}")
+        if r.status_code == 404 or r.status_code == 400:
+            return None
+        r.raise_for_status()
+        return r.content
+
     async def delete(self, path: str) -> None:
         self._signed.pop(path, None)
         try:

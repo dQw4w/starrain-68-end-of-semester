@@ -28,4 +28,7 @@ export interface GameFrontend {
   DisplayView: React.ComponentType<DisplayViewProps>
   PlayerView: React.ComponentType<PlayerViewProps>
   AdminPanel: React.ComponentType<AdminPanelProps>
+  /** Keep the admin panel mounted (hidden) while other admin tabs are open,
+   * e.g. so its audio keeps playing. */
+  keepAdminMounted?: boolean
 }
