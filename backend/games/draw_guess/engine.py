@@ -209,6 +209,9 @@ class DrawGuessGame(GameModule):
             "ends_at_ms": q["ends_at_ms"],
             "max_attempts": cfg["max_attempts"],
             "word": q["word"] if show_text else None,
+            # 分類提示 (config category_hint): public once the question starts.
+            "category": (q["category"] or None)
+            if full or (cfg["category_hint"] and q["status"] != "ready") else None,
             "aliases": list(q["aliases"]) if full else None,
             "teams": team_list,
         }
@@ -400,18 +403,20 @@ class DrawGuessGame(GameModule):
                 q = await self.current_question(conn)
                 if q is not None and q["status"] != "revealed":
                     raise GameError(409, "上一題還沒結束（先公布答案或刪除）")
+                category = ""
                 if word_id is not None:
-                    w = await conn.fetchrow("SELECT word, aliases FROM eos_dg_words WHERE id = $1", word_id)
+                    w = await conn.fetchrow("SELECT word, aliases, category FROM eos_dg_words WHERE id = $1", word_id)
                     if w is None:
                         raise GameError(404, "找不到這個詞")
-                    word, aliases = w["word"], list(w["aliases"])
+                    word, aliases, category = w["word"], list(w["aliases"]), w["category"]
                 word = (word or "").strip()
                 if not word:
                     raise GameError(400, "請輸入題目")
                 number = await conn.fetchval("SELECT COALESCE(max(number), 0) + 1 FROM eos_dg_questions")
                 qid = await conn.fetchval(
-                    "INSERT INTO eos_dg_questions (number, word_id, word, aliases) VALUES ($1, $2, $3, $4) RETURNING id",
-                    number, word_id, word, clean_aliases(word, aliases),
+                    "INSERT INTO eos_dg_questions (number, word_id, word, aliases, category) "
+                    "VALUES ($1, $2, $3, $4, $5) RETURNING id",
+                    number, word_id, word, clean_aliases(word, aliases), category,
                 )
                 teams = await conn.fetch("SELECT id FROM eos_teams ORDER BY sort_order, id")
                 players = await conn.fetch("SELECT id, name, team_id FROM eos_players ORDER BY created_at, id")

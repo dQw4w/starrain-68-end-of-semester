@@ -38,6 +38,8 @@ export interface DGQuestion {
   ends_at_ms: number | null
   max_attempts: number
   word: string | null // public: only after the reveal
+  /** 分類提示: the word bank category, public once started if enabled (host: always). */
+  category: string | null
   aliases: string[] | null // host only
   teams: DGTeam[]
 }
@@ -54,6 +56,7 @@ export interface DGConfig {
   time_limit_sec: number
   auto_exact: boolean
   auto_reveal: boolean
+  category_hint: boolean
 }
 
 export interface DGAdmin {

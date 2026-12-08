@@ -126,6 +126,7 @@ class ConfigIn(BaseModel):
     time_limit_sec: int = Field(ge=0, le=3600)
     auto_exact: bool
     auto_reveal: bool
+    category_hint: bool = True
 
 
 @admin_router.get("/config")
@@ -137,9 +138,9 @@ async def get_config():
 async def put_config(body: ConfigIn):
     await get_pool().execute(
         """UPDATE eos_dg_config SET max_attempts = $1, attempt_points = $2, rank_bonus = $3,
-               time_limit_sec = $4, auto_exact = $5, auto_reveal = $6 WHERE id = 1""",
+               time_limit_sec = $4, auto_exact = $5, auto_reveal = $6, category_hint = $7 WHERE id = 1""",
         body.max_attempts, body.attempt_points, body.rank_bonus, body.time_limit_sec,
-        body.auto_exact, body.auto_reveal,
+        body.auto_exact, body.auto_reveal, body.category_hint,
     )
     game.invalidate_config()
     await broadcast()

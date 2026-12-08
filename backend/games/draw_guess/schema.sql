@@ -69,3 +69,9 @@ CREATE TABLE IF NOT EXISTS eos_dg_guesses (
     by_host BOOLEAN NOT NULL DEFAULT FALSE
 );
 CREATE INDEX IF NOT EXISTS idx_eos_dg_guesses_question ON eos_dg_guesses (question_id, team_id);
+
+-- 分類提示: once a question starts, the projector and each guesser's phone
+-- show the word's category (from the word bank) as a hint.
+ALTER TABLE eos_dg_config ADD COLUMN IF NOT EXISTS category_hint BOOLEAN NOT NULL DEFAULT TRUE;
+-- Copied from the word bank like the word (empty for a typed-in word).
+ALTER TABLE eos_dg_questions ADD COLUMN IF NOT EXISTS category TEXT NOT NULL DEFAULT '';

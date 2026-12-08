@@ -30,6 +30,9 @@ export function DrawGuessPlayer({ game, live, me }: PlayerViewProps<DGPublic>) {
     <div className="flex items-center justify-center gap-3 text-slate-300">
       <span className="text-lg font-bold">第 {q.number} 題</span>
       {q.status === 'active' && <Clock q={q} live={live} />}
+      {isGuesser && q.status === 'active' && q.category && (
+        <span className="rounded-full bg-slate-700 px-3 py-0.5 text-lg font-black text-white">提示：{q.category}</span>
+      )}
     </div>
   )
 

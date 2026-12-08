@@ -370,7 +370,7 @@ function Settings({ cfg }: { cfg: DGConfig }) {
     if (!attempt_points.length || [...attempt_points, ...rank_bonus].some((n) => !Number.isInteger(n))) return alert('分數請輸入整數，用逗號分隔')
     void adminCall(
       `${DG}/config`,
-      { max_attempts: d.max_attempts, attempt_points, rank_bonus, time_limit_sec: d.time_limit_sec, auto_exact: d.auto_exact, auto_reveal: d.auto_reveal },
+      { max_attempts: d.max_attempts, attempt_points, rank_bonus, time_limit_sec: d.time_limit_sec, auto_exact: d.auto_exact, auto_reveal: d.auto_reveal, category_hint: d.category_hint },
       'PUT',
     )
   }
@@ -400,6 +400,10 @@ function Settings({ cfg }: { cfg: DGConfig }) {
       <label className="flex items-center gap-2">
         <input type="checkbox" checked={d.auto_reveal} onChange={(e) => setD({ ...d, auto_reveal: e.target.checked })} />
         所有隊伍都結束（答對、機會用完或 DQ）時自動公布答案；時間到只會停止作答，答案由主持人公布
+      </label>
+      <label className="flex items-center gap-2">
+        <input type="checkbox" checked={d.category_hint} onChange={(e) => setD({ ...d, category_hint: e.target.checked })} />
+        分類提示：題目開始後，在投影幕和猜題者手機顯示題目的分類（題庫裡的分類；自己輸入的題目沒有分類）
       </label>
       <div className="flex gap-2">
         <button className="btn btn-primary" onClick={save}>

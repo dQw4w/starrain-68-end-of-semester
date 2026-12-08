@@ -235,6 +235,7 @@ class ConfigIn(BaseModel):
     reveal_media: Literal["youtube", "cover"]
     auto_pause_on_buzz: bool
     singer_mode: Literal["team", "rotate"] = "team"
+    language_hint: bool = True
 
 
 @admin_router.get("/config")
@@ -252,9 +253,11 @@ async def put_config(body: ConfigIn):
         raise HTTPException(400, f"演唱加分必須比答對分數少（目前最低的答對分數是 {lowest}）")
     await get_pool().execute(
         """UPDATE eos_sg_config SET scoring_mode=$1, flat_points=$2, difficulty_points=$3, singer_bonus=$4,
-               max_attempts=$5, reveal_media=$6, auto_pause_on_buzz=$7, singer_mode=$8, wrong_cooldown_sec=$9 WHERE id = 1""",
+               max_attempts=$5, reveal_media=$6, auto_pause_on_buzz=$7, singer_mode=$8, wrong_cooldown_sec=$9,
+               language_hint=$10 WHERE id = 1""",
         body.scoring_mode, body.flat_points, dp, body.singer_bonus,
         body.max_attempts, body.reveal_media, body.auto_pause_on_buzz, body.singer_mode, body.wrong_cooldown_sec,
+        body.language_hint,
     )
     game.invalidate_config()
     game.invalidate_songs()

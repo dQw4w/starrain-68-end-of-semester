@@ -31,6 +31,8 @@ CREATE TABLE IF NOT EXISTS eos_sg_config (
 -- Who sings: 'team' = the singing team decides among themselves (someone
 -- presses 我來唱 on their phone, or the host sets it); 'rotate' = the next
 -- player of the team in rotation is assigned automatically.
+-- 語言提示: show the song's language once it starts playing.
+ALTER TABLE eos_sg_config ADD COLUMN IF NOT EXISTS language_hint BOOLEAN NOT NULL DEFAULT TRUE;
 ALTER TABLE eos_sg_config ADD COLUMN IF NOT EXISTS singer_mode TEXT NOT NULL DEFAULT 'team'
     CHECK (singer_mode IN ('team', 'rotate'));
 -- Wrong answers: a team that answers wrong can't buzz for

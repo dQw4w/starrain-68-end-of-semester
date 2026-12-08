@@ -35,6 +35,9 @@ function QuestionView({ q, teams, live }: { q: DGQuestion; teams: Team[]; live: 
         <span className="text-[3vw] font-black text-slate-300">第 {q.number} 題</span>
         {q.status === 'ready' && <span className="text-[2.4vw] font-bold text-amber-300">準備中・猜題者請就位</span>}
         {q.status === 'active' && <Timer q={q} live={live} />}
+        {q.status === 'active' && q.category && (
+          <span className="self-center rounded-full bg-slate-700/80 px-[1.6vw] py-[0.4vw] text-[2.6vw] font-black leading-tight text-white">提示：{q.category}</span>
+        )}
         {revealed && (
           <span className="animate-pop">
             <span className="mr-[1vw] text-[2vw] text-slate-400">答案</span>

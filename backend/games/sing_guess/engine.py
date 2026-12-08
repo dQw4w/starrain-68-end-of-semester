@@ -352,9 +352,10 @@ class SingGuessGame(GameModule):
             "number": r["number"],
             "status": status,
             "difficulty": song["difficulty"] if song else None,
-            # A hint for everyone once the song plays (the title stays hidden).
-            # Not while 'ready': teams would pick their singer by language.
-            "language": (song["language"] or None) if song and status != "ready" else None,
+            # 語言提示 (config language_hint), once the song plays. Not while
+            # 'ready': teams would pick their singer by language.
+            "language": (song["language"] or None)
+            if song and cfg["language_hint"] and status != "ready" else None,
             "singer_team_id": r["singer_team_id"],
             "singer_player_id": r["singer_player_id"],
             "singer_mode": cfg["singer_mode"],
@@ -642,7 +643,7 @@ class SingGuessGame(GameModule):
             opens_at = started + BUZZ_OPEN_DELAY_MS
             round_id = r["id"]
             song = await self._song(r["song_id"])
-            language = (song["language"] or None) if song else None
+            language = (song["language"] or None) if song and (await self.config())["language_hint"] else None
             self._clear_buzz()
 
             def opened(pub: dict) -> bool:

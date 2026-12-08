@@ -604,7 +604,7 @@ function Settings({ cfg }: { cfg: SGConfig }) {
         </div>
         <div className="text-xs text-slate-400">
           {c.singer_mode === 'team'
-            ? '輪到的隊伍自己討論誰唱，唱的人在手機按「我來唱」（隊友可以「換我唱」）。主持人也可以直接指定。'
+            ? '輪到的隊伍自己討論誰唱，唱的人在手機按「我來唱」（按了就不能換人）。主持人也可以直接指定。'
             : '每題自動指定演唱隊伍裡的下一位隊員（依加入順序輪流，優先選連線中的人）。主持人可以改。'}
           演唱者的手機不能搶答。
         </div>
@@ -612,6 +612,10 @@ function Settings({ cfg }: { cfg: SGConfig }) {
       <label className="flex items-center gap-2">
         <input type="checkbox" checked={c.auto_pause_on_buzz} onChange={(e) => set('auto_pause_on_buzz', e.target.checked)} />
         有人搶答時自動暫停耳機音樂，答錯後自動繼續
+      </label>
+      <label className="flex items-center gap-2">
+        <input type="checkbox" checked={c.language_hint} onChange={(e) => set('language_hint', e.target.checked)} />
+        語言提示：開始播放後，在投影幕和手機顯示歌曲的語言（準備中不顯示，避免隊伍依語言挑演唱者）
       </label>
       <div className="flex items-center gap-3">
         <button className="btn btn-primary" disabled={saved} onClick={() => void save()}>

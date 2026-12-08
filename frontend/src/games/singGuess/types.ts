@@ -75,6 +75,7 @@ export interface SGConfig {
   reveal_media: 'youtube' | 'cover'
   auto_pause_on_buzz: boolean
   singer_mode: 'team' | 'rotate'
+  language_hint: boolean
 }
 
 export interface SGHistoryRow {

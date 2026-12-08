@@ -246,8 +246,8 @@ async def main():
     cfg = (await c.get(f"{SG}/config", headers=H)).json()
     await c.put(f"{SG}/config", json={**{k: cfg[k] for k in ("scoring_mode", "flat_points", "difficulty_points", "singer_bonus",
                                                              "max_attempts", "wrong_cooldown_sec", "reveal_media", "auto_pause_on_buzz")},
-                                      "singer_mode": "team"}, headers=H)
-    song3 = (await c.post(f"{SG}/songs", json={"title": "Song3", "difficulty": 1}, headers=H)).json()["id"]
+                                      "singer_mode": "team", "language_hint": False}, headers=H)
+    song3 = (await c.post(f"{SG}/songs", json={"title": "Song3", "difficulty": 1, "language": "英語"}, headers=H)).json()["id"]
     await c.post(f"{SG}/round", json={"song_id": song3, "singer_team_id": T1}, headers=H)
     st = (await c.get("/api/state")).json()["game"]["round"]
     assert st["singer_player_id"] is None and st["singer_mode"] == "team", "team mode: nobody assigned"
@@ -267,6 +267,9 @@ async def main():
     await asyncio.sleep(0.3)
     assert (await c.get("/api/state")).json()["game"]["round"]["singer_player_id"] == a2.id
     opens3 = (await c.post(f"{SG}/start", headers=H)).json()["opens_at_ms"]
+    await asyncio.sleep(0.1)
+    assert a1.state["game"]["round"]["language"] is None, "語言提示 OFF: not in the instant patch"
+    assert (await c.get("/api/state")).json()["game"]["round"]["language"] is None, "語言提示 OFF"
     await asyncio.sleep((opens3 - now_ms()) / 1000 + 0.05)
     assert (await a2.buzz(rid3, now_ms()))["reason"] == "singer", "whoever claimed can't buzz"
     # The host can still change it.

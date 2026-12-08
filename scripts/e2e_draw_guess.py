@@ -110,11 +110,13 @@ async def main():
     assert guessers == {T[0]: a1.id, T[1]: b1.id, T[2]: c1.id}, "first question: first player of each team guesses"
     await settle()
     assert a2.private["role"] == "drawer" and a2.private["word"] is None, "word hidden until start"
+    assert st["game"]["question"]["category"] is None and q["category"] == "測試", "分類提示 only once started (host sees it)"
 
     await post("/start")
     await settle()
     assert a2.private["word"] == "長頸鹿" and a1.private["role"] == "guesser" and a1.private["word"] is None
     assert "長頸鹿" not in json.dumps((await c.get("/api/state")).json(), ensure_ascii=False)
+    assert (await c.get("/api/state")).json()["game"]["question"]["category"] == "測試", "分類提示 shown once started"
     qid = q["id"]
 
     # Drawers can't guess; guessers can.
@@ -210,10 +212,13 @@ async def main():
 
     # ---- Q3: time limit -> auto reveal; late guess rejected
     await c.put(DG + "/config", json={"max_attempts": 3, "attempt_points": [30, 20, 10], "rank_bonus": [15, 10, 5],
-                                      "time_limit_sec": 2, "auto_exact": True, "auto_reveal": True}, headers=H)
-    await post("/question", {"word": "Iron Man", "aliases": ["鋼鐵人"]})
+                                      "time_limit_sec": 2, "auto_exact": True, "auto_reveal": True,
+                                      "category_hint": False}, headers=H)
+    await post("/question", {"word_id": words["Iron Man"]["id"]})
     await post("/start")
     qid = (await question())["id"]
+    assert (await question())["category"] == "測試", "host always sees the category"
+    assert (await c.get("/api/state")).json()["game"]["question"]["category"] is None, "分類提示 OFF"
     assert (await a1.guess(qid, "ironman"))["reason"] == "correct"
     await asyncio.sleep(2.4)
     q = await question()
